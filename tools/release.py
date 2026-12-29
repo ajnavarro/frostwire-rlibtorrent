@@ -26,6 +26,7 @@ import re
 import subprocess
 import sys
 import tarfile
+import tempfile
 import time
 import tomllib
 import urllib.error
@@ -54,11 +55,22 @@ def require(condition, message):
         raise Stop(message)
 
 
-def run(*args, cwd=ROOT, check=True):
-    result = subprocess.run(args, cwd=cwd, text=True, capture_output=True)
+def run(*args, cwd=ROOT, check=True, env=None):
+    result = subprocess.run(args, cwd=cwd, text=True, capture_output=True, env=env and {**os.environ, **env})
     if check and result.returncode:
         raise Stop(f"{' '.join(args)} failed:\n{result.stdout}{result.stderr}".strip())
     return result.stdout.strip()
+
+
+def patient(*args, tries=10, wait=30):
+    """run() for commands that only read from the network: a lost connection must not end the release."""
+    for left in range(tries - 1, -1, -1):
+        try:
+            return run(*args)
+        except Stop:
+            if not left:
+                raise
+            time.sleep(wait)
 
 
 def http(url):
@@ -189,7 +201,10 @@ class Release:
                 if not self.go:
                     return f"wait for {workflow} run {number}"
                 run("gh", "run", "watch", number, "-R", REPO, "--interval", "30", check=False)
-            conclusion = run("gh", "run", "view", number, "-R", REPO, "--json", "conclusion", "--jq", ".conclusion")
+            view = ("gh", "run", "view", number, "-R", REPO, "--json", "status,conclusion")
+            while (state := json.loads(patient(*view)))["status"] != "completed":  # the watch lost its connection
+                time.sleep(30)
+            conclusion = state["conclusion"]
             require(conclusion == "success", f"{workflow} run {number} ended {conclusion}: fix it first")
 
     def crate_commit(self, crate):
@@ -220,7 +235,9 @@ class Release:
                 return f"cargo publish {' and '.join(CRATES)} {self.version}"
             require(run("git", "rev-parse", "HEAD") == self.sha, f"Check out {self.sha[:9]} to publish {crate}")
             self.confirm(f"Publish {crate} {self.version} to crates.io (permanent)")
-            run("cargo", "publish", "--locked", "-p", crate)
+            # CMake refuses the build folder of `make package-check`, which built the same crate from another path.
+            with tempfile.TemporaryDirectory() as target:
+                run("cargo", "publish", "--locked", "-p", crate, env={"CARGO_TARGET_DIR": target})
             for _ in range(60):
                 if self.crate_commit(crate):
                     break

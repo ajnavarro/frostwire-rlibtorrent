@@ -5,6 +5,7 @@ import io
 import json
 import sys
 import tarfile
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -56,6 +57,14 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual([], release.downloads_page_lacks(page, "0.3.0"))
         self.assertEqual(2, len(release.downloads_page_lacks(page, "0.3.1")))
         self.assertEqual(2, len(release.downloads_page_lacks(page.replace("0.3.0", "0.3.00"), "0.3.0")))
+
+    def test_reading_survives_a_lost_connection(self):
+        with tempfile.TemporaryDirectory() as folder:
+            mark = Path(folder) / "mark"
+            script = f"test -e {mark} && echo ok || {{ touch {mark}; exit 1; }}"
+            self.assertEqual("ok", release.patient("sh", "-c", script, wait=0))
+        with self.assertRaises(release.Stop):
+            release.patient("false", tries=2, wait=0)
 
     def test_commit_of_a_crate(self):
         for info, commit in (({"git": {"sha1": "abc"}}, "abc"), ({}, None)):
