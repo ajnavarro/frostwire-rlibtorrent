@@ -6,6 +6,7 @@ exclude = ["rlibtorrent/fuzz"]
 [workspace.package]
 version = "0.2.1"
 edition = "2021"
+# For the libraries (make msrv); tests and benchmarks may need a newer Rust.
 rust-version = "1.85"
 license = "MIT"
 authors = ["Angel Leon <gubatron@gmail.com>"]

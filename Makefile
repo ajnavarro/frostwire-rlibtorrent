@@ -4,7 +4,7 @@
 # clean, and `make gates` is what CI runs. libtorrent is built from the subset bundled in rlibtorrent-sys/libtorrent (copied from the vendor/libtorrent submodule) by
 # rlibtorrent-sys/build.rs (see docs/BUILD.md for Boost and OpenSSL).
 .PHONY: lt-docs help build check test doc fmt fmt-check lint clippy coverage gates generate generate-check parity \
-	parity-check examples run-examples deny doc-coverage bench fuzz-build vendor-subset vendor-subset-check package-check clean
+	parity-check examples run-examples deny doc-coverage bench fuzz-build vendor-subset vendor-subset-check package-check msrv clean
 
 default: help
 
@@ -13,6 +13,8 @@ CARGO ?= /usr/bin/env cargo
 CARGO_FLAGS ?=
 # A ratchet: raise it when coverage rises, never lower it.
 COVERAGE_FLOOR ?= 90
+# The oldest Rust that Cargo.toml promises.
+MSRV = $(shell sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)
 JLIBTORRENT ?= $(HOME)/workspace/frostwire-jlibtorrent
 
 help: ## List the commands
@@ -87,6 +89,13 @@ run-examples: ## Run the offline examples (loopback only)
 	@for e in $(OFFLINE_EXAMPLES); do \
 		echo "== $$e"; $(CARGO) run -q -p frostwire-rlibtorrent --example $$e $(CARGO_FLAGS) || exit 1; \
 	done
+
+# A check links nothing, so an empty RLT_PREBUILT_DIR saves building libtorrent. Only the libraries: tests and
+# benchmarks may need a newer Rust (criterion does).
+msrv: ## Type-check the libraries with the oldest Rust that Cargo.toml promises (needs that toolchain)
+	mkdir -p target/msrv/no-libtorrent
+	RLT_PREBUILT_DIR=$(CURDIR)/target/msrv/no-libtorrent CARGO_TARGET_DIR=target/msrv \
+		$(CARGO) +$(MSRV) check --workspace --lib --locked
 
 deny: ## Check dependencies against deny.toml (advisories, licenses, bans, sources); needs cargo-deny
 	cargo deny --locked check
