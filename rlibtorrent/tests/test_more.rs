@@ -182,7 +182,7 @@ fn test_peer_gauges_include_webrtc_in_order() {
 fn test_build_info_reports_the_pinned_libtorrent() {
     assert_eq!(
         rlibtorrent::libtorrent_revision(),
-        "eb6aa292622531c54b4158fa8bc0f2733247507f"
+        "a6e765b6da63b4207b83a2ae102023f7952c82d0"
     );
     assert!(rlibtorrent::libtorrent_version_num() >= 20102);
     assert!(rlibtorrent::boost_version().contains('_'));

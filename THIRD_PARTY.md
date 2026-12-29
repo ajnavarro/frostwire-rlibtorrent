@@ -6,7 +6,7 @@ must travel with binaries that include it.
 ## libtorrent (rlibtorrent-sys/libtorrent, copied from the vendor/libtorrent git submodule)
 
 Used as the BitTorrent engine, statically linked into programs that depend on `frostwire-rlibtorrent-sys`.
-Source: <https://github.com/arvidn/libtorrent>, pinned at revision eb6aa292622531c54b4158fa8bc0f2733247507f.
+Source: <https://github.com/arvidn/libtorrent>, pinned at revision a6e765b6da63b4207b83a2ae102023f7952c82d0.
 License: BSD-3-Clause. libtorrent's own license text (rlibtorrent-sys/libtorrent/LICENSE) follows; its bundled
 dependencies carry their own notices in that file.
 

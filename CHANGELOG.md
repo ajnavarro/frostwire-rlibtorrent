@@ -2,11 +2,12 @@
 
 ## Unreleased
 
-* libtorrent `eb6aa2926` (RC_2_1 head of 2026-12-28), from `5a3b1433d`: 157 commits with 36 numbered security fixes
+* libtorrent `a6e765b6d` (RC_2_1 head of 2026-12-29), from `5a3b1433d`: 161 commits with 38 numbered security fixes
   (ANT-2026). What they change for you:
   * Security: stricter handling of what peers send (unsolicited blocks, request queue sizes, data that arrives while
     files are checked), of SSL torrent certificates, UPnP devices, SOCKS5 logins, DHT items and symbolic links in
-    torrents. At most 500 trackers are loaded per torrent.
+    torrents. At most 500 trackers are loaded per torrent. Torrents made to contain many files with the same name, or
+    with colliding name hashes, load without using excessive processor time.
   * I2P: incoming connections and the SAM session recover after the I2P router restarts, two peers that connect to
     each other at the same moment keep one connection, and destinations are looked up only when connecting.
   * BitTorrent v2 and hybrid torrents: no more failures when a piece fails twice, and no endless hash requests.

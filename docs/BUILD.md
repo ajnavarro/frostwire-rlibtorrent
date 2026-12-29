@@ -62,7 +62,7 @@ CMake found it (shared on macOS and Linux by default, static `libssl.lib`/`libcr
 
 ## Pinned libtorrent
 
-`vendor/libtorrent` is pinned to `eb6aa2926` (libtorrent 2.1.3 plus fixes, RC_2_1 of 2026-12-28), a few days
+`vendor/libtorrent` is pinned to `a6e765b6d` (libtorrent 2.1.3 plus fixes, RC_2_1 of 2026-12-29), a few days
 ahead of `LIBTORRENT_REVISION` in jlibtorrent's `swig/build-utils.shinc`. libtorrent is built with
 `deprecated-functions=off`, which selects ABI version 100 (>= 4): the 2.1 API where the `.torrent` fields
 outside the info dictionary (trackers, comment, creator, DHT nodes, web seeds) live on `add_torrent_params`,

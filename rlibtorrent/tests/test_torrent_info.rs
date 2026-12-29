@@ -176,3 +176,29 @@ fn test_load_limits_reject_what_the_defaults_accept() {
     };
     assert!(TorrentInfo::from_bytes_with_limits(&t, &few_pieces).is_err());
 }
+
+/// Two files whose names differ only in case load by default, because libtorrent renames one of them, and are
+/// refused when no duplicate names are allowed. A torrent with different names loads under the same limit.
+#[test]
+fn test_max_duplicate_filenames_limits_colliding_names() {
+    let torrent = |first: &str, second: &str| -> Vec<u8> {
+        let mut t = format!(
+            "d4:infod5:filesld6:lengthi1e4:pathl{}:{first}eed6:lengthi1e4:pathl{}:{second}eee\
+             4:name5:album12:piece lengthi16384e6:pieces20:",
+            first.len(),
+            second.len()
+        )
+        .into_bytes();
+        t.extend([7; 20]);
+        t.extend(b"ee");
+        t
+    };
+    let none = rlibtorrent::LoadTorrentLimits {
+        max_duplicate_filenames: 0,
+        ..Default::default()
+    };
+    let duplicates = torrent("Song", "song");
+    assert_eq!(TorrentInfo::from_bytes(&duplicates).unwrap().num_files(), 2);
+    assert!(TorrentInfo::from_bytes_with_limits(&duplicates, &none).is_err());
+    assert!(TorrentInfo::from_bytes_with_limits(&torrent("one", "two"), &none).is_ok());
+}
