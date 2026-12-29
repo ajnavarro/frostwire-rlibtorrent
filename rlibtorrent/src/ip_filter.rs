@@ -60,7 +60,8 @@ impl IpFilter {
     ///
     /// # Errors
     ///
-    /// [`Error::InvalidArgument`] when an end is not an IP address or the ends are of different IP versions.
+    /// [`Error::InvalidArgument`] when an end is not an IP address, the ends are of different IP versions or
+    /// `last` is before `first`.
     pub fn block(&mut self, first: &str, last: &str) -> Result<&mut Self> {
         self.add_rule(first, last, true)
     }
@@ -70,7 +71,8 @@ impl IpFilter {
     ///
     /// # Errors
     ///
-    /// [`Error::InvalidArgument`] when an end is not an IP address or the ends are of different IP versions.
+    /// [`Error::InvalidArgument`] when an end is not an IP address, the ends are of different IP versions or
+    /// `last` is before `first`.
     pub fn add_rule(&mut self, first: &str, last: &str, blocked: bool) -> Result<&mut Self> {
         let (a, b) = (cstring(first)?, cstring(last)?);
         let flags = if blocked { Self::BLOCKED } else { 0 };

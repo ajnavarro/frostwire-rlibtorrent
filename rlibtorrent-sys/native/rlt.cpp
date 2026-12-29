@@ -1602,6 +1602,18 @@ int rlt_session_dht_get_mutable(rlt_session* s, const uint8_t* pub, const uint8_
     return 0;
     RLT_CATCH(-1)
 }
+// libtorrent only asserts that a filter range is in order and of one IP version. In a release build a
+// reversed range blocks the wrong addresses or corrupts the rules.
+static bool parse_range(char const* first, char const* last, lt::address& a, lt::address& b)
+{
+    lt::error_code ec1, ec2;
+    a = lt::make_address(first, ec1);
+    b = lt::make_address(last, ec2);
+    if (ec1 || ec2) { set_error("invalid IP address in filter range"); return false; }
+    if (a.is_v4() != b.is_v4()) { set_error("the range ends are of different IP versions"); return false; }
+    if (b < a) { set_error("the range ends before it starts"); return false; }
+    return true;
+}
 struct rlt_ip_filter { lt::ip_filter f; };
 
 rlt_ip_filter* rlt_ip_filter_new(void) { RLT_TRY return new rlt_ip_filter(); RLT_CATCH(nullptr) }
@@ -1610,11 +1622,8 @@ void rlt_ip_filter_free(rlt_ip_filter* f) { delete f; }
 int rlt_ip_filter_add_rule(rlt_ip_filter* f, const char* first, const char* last, uint32_t flags)
 {
     RLT_TRY
-    lt::error_code ec1, ec2;
-    auto a = lt::make_address(first, ec1);
-    auto b = lt::make_address(last, ec2);
-    if (ec1 || ec2) { set_error("invalid IP address in filter range"); return -1; }
-    if (a.is_v4() != b.is_v4()) { set_error("the range ends are of different IP versions"); return -1; }
+    lt::address a, b;
+    if (!parse_range(first, last, a, b)) return -1;
     f->f.add_rule(a, b, flags);
     return 0;
     RLT_CATCH(-1)
@@ -1645,10 +1654,8 @@ rlt_ip_filter* rlt_session_get_ip_filter(const rlt_session* s)
 int rlt_session_ip_filter_add(rlt_session* s, const char* first, const char* last, uint32_t flags)
 {
     RLT_TRY
-    lt::error_code ec1, ec2;
-    auto a = lt::make_address(first, ec1);
-    auto b = lt::make_address(last, ec2);
-    if (ec1 || ec2) { set_error("invalid IP address in filter range"); return -1; }
+    lt::address a, b;
+    if (!parse_range(first, last, a, b)) return -1;
     std::lock_guard<std::mutex> lock(s->mtx);
     s->ip_filter.add_rule(a, b, flags);
     s->s.set_ip_filter(s->ip_filter);
@@ -1676,6 +1683,7 @@ int rlt_session_ip_filter_access(const rlt_session* s, const char* addr)
 int rlt_session_port_filter_add(rlt_session* s, int32_t first, int32_t last, uint32_t flags)
 {
     RLT_TRY
+    if (first < 0 || last > 65535 || last < first) { set_error("invalid port range"); return -1; }
     std::lock_guard<std::mutex> lock(s->mtx);
     s->port_filter.add_rule(static_cast<std::uint16_t>(first), static_cast<std::uint16_t>(last), flags);
     s->s.set_port_filter(s->port_filter);
@@ -2162,10 +2170,8 @@ void rlt_peer_class_info_clear(rlt_peer_class_info* i)
 int rlt_session_peer_class_filter_add(rlt_session* s, const char* first, const char* last, uint32_t class_mask)
 {
     RLT_TRY
-    lt::error_code ec1, ec2;
-    auto a = lt::make_address(first, ec1);
-    auto b = lt::make_address(last, ec2);
-    if (ec1 || ec2) { set_error("invalid IP address in filter range"); return -1; }
+    lt::address a, b;
+    if (!parse_range(first, last, a, b)) return -1;
     std::lock_guard<std::mutex> lock(s->mtx);
     s->peer_class_filter.add_rule(a, b, class_mask);
     s->s.set_peer_class_filter(s->peer_class_filter);

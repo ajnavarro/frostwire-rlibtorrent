@@ -21,6 +21,9 @@
 * Peer class filters apply to the socket type you name: uTP, SSL over TCP and SSL over uTP were mixed up.
 * Behaviour change: `add_tracker` and `replace_trackers` return an error for a URL that libtorrent would not announce
   to, such as one with unencoded characters, or `wss://` without the `webtorrent` feature. Web seed paths are encoded.
+* Behaviour change: IP, port and peer class filter ranges whose ends are reversed are errors. A reversed range
+  blocked every address above its first end, or corrupted the filter. The session's filters also refuse ranges
+  that mix IPv4 and IPv6.
 * Behaviour change: DHT items over 1000 bytes and salts over 64 bytes are errors instead of puts that never succeed.
 * `add_piece` never overwrites a block that was already downloaded; libtorrent ignores `overwrite` now.
 * Docs: autosave resume data with `save_resume_data(ResumeDataFlags::ONLY_IF_MODIFIED)`, which does not block, with

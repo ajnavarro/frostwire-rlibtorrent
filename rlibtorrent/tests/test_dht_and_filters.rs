@@ -328,6 +328,38 @@ fn test_ip_filter_value_semantics() {
     assert!(format!("{f:?}").contains("IpFilter"));
 }
 
+/// A range whose ends are reversed is an error and changes nothing. libtorrent only asserts the order: a
+/// release build blocked every address above the first end.
+#[test]
+fn test_reversed_filter_ranges_are_refused() {
+    use rlibtorrent::{Error, IpFilter};
+    for (first, last, outside) in [
+        ("10.0.0.9", "10.0.0.1", "203.0.113.9"),
+        ("2001:db8::9", "2001:db8::1", "2001:db9::1"),
+    ] {
+        let mut f = IpFilter::new();
+        let refused = matches!(f.block(first, last), Err(Error::InvalidArgument(_)));
+        assert!(!f.is_blocked(outside).unwrap(), "{first}..{last}");
+        assert!(refused && f.is_empty(), "{first}..{last}");
+        // One address is a range too.
+        f.block(first, first).unwrap();
+        assert!(f.is_blocked(first).unwrap() && !f.is_blocked(last).unwrap());
+    }
+
+    let s = common::loopback_session();
+    assert!(s.ip_filter_add_rule("10.0.0.9", "10.0.0.1", 1).is_err());
+    assert!(s.ip_filter_add_rule("10.0.0.0", "2001:db8::1", 1).is_err());
+    assert_eq!(s.ip_filter_access("203.0.113.9").unwrap(), 0);
+    assert!(s.peer_class_filter_add("10.0.0.9", "10.0.0.1", 1).is_err());
+    assert!(s
+        .peer_class_filter_add("10.0.0.0", "2001:db8::1", 1)
+        .is_err());
+    assert!(s.port_filter_add_rule(1024, 1, 1).is_err());
+    s.ip_filter_add_rule("10.0.0.1", "10.0.0.1", 1).unwrap();
+    s.peer_class_filter_add("10.0.0.1", "10.0.0.1", 1).unwrap();
+    s.port_filter_add_rule(80, 80, 1).unwrap();
+}
+
 /// A filter installed on a session is what the session reports back, and rules added through the session
 /// edit that same filter.
 #[test]

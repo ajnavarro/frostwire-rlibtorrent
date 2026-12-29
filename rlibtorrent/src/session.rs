@@ -542,6 +542,10 @@ impl Session {
 
     /// Blocks the address range `first..=last` (flags: 1 blocks, 0 allows) for every torrent that applies
     /// the IP filter.
+    ///
+    /// # Errors
+    ///
+    /// When an end is not an IP address, the ends are of different IP versions or `last` is before `first`.
     pub fn ip_filter_add_rule(&self, first: &str, last: &str, flags: u32) -> Result<()> {
         let (a, b) = (cstring(first)?, cstring(last)?);
         // SAFETY: raw is live; a and b are valid for the call.
@@ -582,6 +586,10 @@ impl Session {
     }
 
     /// Blocks connections to a port range (flags: 1 blocks).
+    ///
+    /// # Errors
+    ///
+    /// When `last` is below `first`.
     pub fn port_filter_add_rule(&self, first: u16, last: u16, flags: u32) -> Result<()> {
         // SAFETY: raw is live.
         check(unsafe {
@@ -719,6 +727,10 @@ impl Session {
 
     /// Puts peers whose address is in `first..=last` into the peer classes of `class_mask` (bit n is
     /// class n).
+    ///
+    /// # Errors
+    ///
+    /// When an end is not an IP address, the ends are of different IP versions or `last` is before `first`.
     pub fn peer_class_filter_add(&self, first: &str, last: &str, class_mask: u32) -> Result<()> {
         let (a, b) = (cstring(first)?, cstring(last)?);
         // SAFETY: raw is live; a and b are valid for the call.
