@@ -147,6 +147,7 @@ fn test_live_dictionary_and_list_edits_are_encoded() {
     assert_eq!(e.encode(), b"d1:ai42e1:cl3:abcee");
     let same = Entry::decode(&e.encode()).unwrap();
     assert_eq!(e, same);
+    assert!(std::collections::HashSet::from([e.clone()]).contains(&same));
     assert_eq!(e.as_dict(), same.as_dict());
     assert_ne!(e, Entry::decode(b"d1:ai43e1:cl3:abcee").unwrap());
     assert_ne!(Entry::Int(1), Entry::string("1"));

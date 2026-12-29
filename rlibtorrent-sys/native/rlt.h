@@ -28,7 +28,7 @@ extern "C" {
 const char* rlt_last_error(void);
 /** Checks the URL with the engine's tracker parser. */
 int rlt_valid_tracker_url(const char* url);
-/** Returns the URL with the same path encoding used by the magnet parser. */
+/** Returns the URL with its path encoded as by the magnet parser. The host and the query keep their meaning. */
 char* rlt_encode_url_seed(const char* url);
 /** libtorrent version string, e.g. "2.1.2.0". Static. */
 const char* rlt_libtorrent_version(void);
@@ -285,6 +285,8 @@ int rlt_torrent_in_session(const rlt_torrent* t);
 int rlt_torrent_equals(const rlt_torrent* a, const rlt_torrent* b);
 /** libtorrent's torrent_handle::id(): identifies the torrent inside its session, 0 for an invalid handle. */
 uint32_t rlt_torrent_id(const rlt_torrent* t);
+/** The same number for equal handles, also after the torrent is gone (for hashing). */
+uint64_t rlt_torrent_identity(const rlt_torrent* t);
 rlt_info_hash rlt_torrent_info_hash(const rlt_torrent* t);
 
 int rlt_torrent_status_get(const rlt_torrent* t, uint32_t flags, rlt_torrent_status* out);

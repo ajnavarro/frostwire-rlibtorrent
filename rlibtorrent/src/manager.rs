@@ -535,12 +535,7 @@ impl SessionManager {
                     seq: n,
                     num_success,
                     ..
-                } if *public_key == key_hex
-                    && s.as_bytes() == wanted_salt.as_slice()
-                    && *n == seq =>
-                {
-                    Some(*num_success)
-                }
+                } if *public_key == key_hex && *s == wanted_salt && *n == seq => Some(*num_success),
                 _ => None,
             },
         )
@@ -605,7 +600,7 @@ impl SessionManager {
                     salt: s,
                     item,
                     ..
-                } if *key == key_hex && s.as_bytes() == wanted_salt.as_slice() => {
+                } if *key == key_hex && *s == wanted_salt => {
                     Some(item.clone().map(|item| MutableItem {
                         item,
                         signature: signature.clone(),

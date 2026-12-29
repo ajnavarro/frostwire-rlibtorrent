@@ -98,6 +98,9 @@ def members(body):
         if not mem:
             continue
         typ, name = mem.group(1), mem.group(2)
+        if name == "salt":  # any bytes, not text: hex, like the keys
+            out.append((name, "hash", False))
+            continue
         if name in SKIP_NAMES or name.startswith("m_") or "allocation_slot" in typ or "reference_wrapper" in typ:
             continue
         out.append((name, classify(typ) or "unsupported", False))

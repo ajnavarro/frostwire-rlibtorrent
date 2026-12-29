@@ -145,13 +145,13 @@ dht_immutable_item_alert	item	unsupported
 dht_mutable_item_alert	key	hash
 dht_mutable_item_alert	signature	hash
 dht_mutable_item_alert	seq	int
-dht_mutable_item_alert	salt	str
+dht_mutable_item_alert	salt	hash
 dht_mutable_item_alert	item	unsupported
 dht_mutable_item_alert	authoritative	int
 dht_put_alert	target	hash
 dht_put_alert	public_key	hash
 dht_put_alert	signature	hash
-dht_put_alert	salt	str
+dht_put_alert	salt	hash
 dht_put_alert	seq	int
 dht_put_alert	num_success	int
 i2p_alert	error	error

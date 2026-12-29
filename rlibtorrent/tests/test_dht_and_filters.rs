@@ -91,7 +91,7 @@ fn test_mutable_item_round_trip_through_the_dht() {
     assert!(got);
     let al = alerts.last().unwrap();
     assert_eq!(al.field_int("seq"), Some(1));
-    assert_eq!(al.field_str("salt"), Some("salt"));
+    assert_eq!(al.field_str("salt"), Some("73616c74"));
     match &al.kind {
         AlertKind::DhtMutableItem {
             key,
@@ -110,7 +110,7 @@ fn test_mutable_item_round_trip_through_the_dht() {
             );
             // The first answer may be a partial (non-authoritative) result; the value is the same.
             let _ = authoritative;
-            assert_eq!((*seq, salt.as_str()), (1, "salt"));
+            assert_eq!((*seq, salt.as_slice()), (1, b"salt".as_slice()));
             assert_eq!(signature.len(), 128);
             assert_eq!(item.as_ref().and_then(Entry::as_str), Some("v1"));
         }
@@ -378,4 +378,27 @@ fn test_session_installs_and_reports_an_ip_filter() {
     assert!(s.ip_filter().unwrap().is_blocked("192.0.2.7").unwrap());
     s.ip_filter_clear().unwrap();
     assert!(s.ip_filter().unwrap().is_empty());
+}
+
+/// A salt is any bytes: zeros and bytes that are no text come back as they were stored.
+#[test]
+fn test_binary_salts_come_back_unchanged() {
+    let salt = [0, b's', 0, 0xff, 0xc3];
+    let (a, _b) = connected_pair();
+    let (public, secret) = create_keypair(&create_seed());
+    a.dht_put_mutable(&public, &secret, &salt, 1, &Entry::string("v1"))
+        .unwrap();
+    let (_, alerts) = wait_for_alert(&a, Duration::from_secs(20), |al| {
+        matches!(al.kind, AlertKind::DhtPut { .. })
+    });
+    assert!(
+        matches!(&alerts.last().unwrap().kind, AlertKind::DhtPut { salt: s, .. } if *s == salt)
+    );
+    a.dht_get_mutable(&public, &salt).unwrap();
+    let (_, alerts) = wait_for_alert(&a, Duration::from_secs(20), |al| {
+        matches!(al.kind, AlertKind::DhtMutableItem { .. })
+    });
+    let alert = alerts.last().unwrap();
+    assert!(matches!(&alert.kind, AlertKind::DhtMutableItem { salt: s, .. } if *s == salt));
+    assert_eq!(alert.field_str("salt"), Some("007300ffc3"));
 }

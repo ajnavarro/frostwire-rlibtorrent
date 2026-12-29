@@ -69,6 +69,8 @@ struct rlt_atp { lt::add_torrent_params p; };
 struct rlt_torrent { lt::torrent_handle h; };
 struct rlt_session {
     lt::session s;
+    // libtorrent owns the alerts of a pop until the next one, so a pop and the copy of its alerts are one step
+    std::mutex alerts_mtx;
     std::mutex mtx; // serialises read-modify-write of the filters below
     lt::ip_filter ip_filter;
     lt::port_filter port_filter;
@@ -242,7 +244,29 @@ int rlt_valid_tracker_url(const char* url)
 }
 char* rlt_encode_url_seed(const char* url)
 {
-    RLT_TRY return dup_str(lt::maybe_url_encode(url)); RLT_CATCH(nullptr)
+    RLT_TRY
+    // maybe_url_encode loses the brackets of an IPv6 host and encodes the query as part of the path, so it
+    // gets the path alone.
+    std::string const s(url);
+    auto const scheme = s.find("://");
+    if (scheme == std::string::npos) return dup_str(s);
+    auto const path = std::min(s.find_first_of("/?#", scheme + 3), s.size());
+    auto const query = std::min(s.find_first_of("?#", path), s.size());
+    std::string out = s.substr(0, path);
+    std::string const host = "http://h";
+    if (query > path) out += lt::maybe_url_encode(host + s.substr(path, query - path)).substr(host.size());
+    char const digits[] = "0123456789ABCDEF";
+    for (char const c : s.substr(query)) {
+        auto const b = static_cast<unsigned char>(c);
+        if (b <= 0x20 || b >= 0x7f || std::strchr("\"<>\\^`{|}", c) != nullptr) {
+            out += '%';
+            out += digits[b >> 4];
+            out += digits[b & 15];
+        }
+        else out += c;
+    }
+    return dup_str(out);
+    RLT_CATCH(nullptr)
 }
 const char* rlt_last_error(void) { return g_last_error.c_str(); }
 const char* rlt_libtorrent_version(void) { return lt::version(); }
@@ -714,6 +738,15 @@ int rlt_torrent_in_session(const rlt_torrent* t)
 int rlt_torrent_is_valid(const rlt_torrent* t) { return t->h.is_valid() ? 1 : 0; }
 int rlt_torrent_equals(const rlt_torrent* a, const rlt_torrent* b) { return a->h == b->h ? 1 : 0; }
 uint32_t rlt_torrent_id(const rlt_torrent* t) { return t->h.id(); }
+uint64_t rlt_torrent_identity(const rlt_torrent* t)
+{
+    // torrent_handle holds one weak_ptr: a pointer to the torrent, then one to its control block, in every
+    // standard library we build with. operator== compares the control blocks, which outlive the torrent.
+    static_assert(sizeof(lt::torrent_handle) == 2 * sizeof(void*), "torrent_handle is not a single weak_ptr");
+    void const* parts[2];
+    std::memcpy(parts, static_cast<void const*>(&t->h), sizeof(parts));
+    return static_cast<uint64_t>(reinterpret_cast<std::uintptr_t>(parts[1]));
+}
 rlt_info_hash rlt_torrent_info_hash(const rlt_torrent* t)
 {
     RLT_TRY return to_info_hash(t->h.info_hashes()); RLT_CATCH(rlt_info_hash{})
@@ -922,7 +955,16 @@ rlt_torrent* rlt_session_add_torrent(rlt_session* s, const rlt_atp* params)
 int rlt_session_async_add_torrent(rlt_session* s, const rlt_atp* params) { RLT_VOID_CALL(s->s.async_add_torrent(params->p)) }
 int rlt_session_remove_torrent(rlt_session* s, const rlt_torrent* t, uint8_t flags)
 {
-    RLT_VOID_CALL(s->s.remove_torrent(t->h, lt::remove_flags_t(flags)))
+    RLT_TRY
+    // libtorrent removes by info hash without checking whose handle it is: one of another session would drop
+    // this session's torrent of the same hash, and delete the other's files.
+    if (s->s.find_torrent(t->h.info_hashes().get_best()) != t->h && t->h.in_session()) {
+        set_error("the torrent belongs to another session");
+        return -1;
+    }
+    s->s.remove_torrent(t->h, lt::remove_flags_t(flags));
+    return 0;
+    RLT_CATCH(-1)
 }
 rlt_torrent* rlt_session_find_torrent(const rlt_session* s, const rlt_info_hash* h)
 {
@@ -1475,6 +1517,7 @@ extern "C" {
 rlt_alerts* rlt_session_pop_alerts(rlt_session* s)
 {
     RLT_TRY
+    std::lock_guard<std::mutex> lock(s->alerts_mtx);
     std::vector<lt::alert*> raw;
     s->s.pop_alerts(&raw);
     auto batch = std::make_unique<rlt_alerts>();

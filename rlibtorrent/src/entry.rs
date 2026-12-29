@@ -21,7 +21,7 @@ use std::collections::BTreeMap;
 pub const MAX_DEPTH: usize = 100;
 
 /// A bencoded value.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Entry {
     /// An integer (`i42e`).
     Int(i64),

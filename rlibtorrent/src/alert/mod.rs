@@ -712,7 +712,7 @@ pub enum AlertKind {
         /// The signature of a mutable item (hex).
         signature: String,
         /// The salt of a mutable item.
-        salt: String,
+        salt: Vec<u8>,
         /// The sequence number of a mutable item.
         seq: i64,
         /// How many nodes stored the item.
@@ -755,7 +755,7 @@ pub enum AlertKind {
         ///
         /// <!-- libtorrent:dht_mutable_item_alert::salt -->
         /// the salt, if any, used to lookup and store this item. If no salt was used, this is an empty string
-        salt: String,
+        salt: Vec<u8>,
         /// The stored value.
         ///
         /// <!-- libtorrent:dht_mutable_item_alert::item -->
@@ -1285,7 +1285,7 @@ pub(crate) unsafe fn decode(a: &sys::rlt_alert) -> Alert {
                 target: field_s(&fields, "target"),
                 public_key: field_s(&fields, "public_key"),
                 signature: field_s(&fields, "signature"),
-                salt: field_s(&fields, "salt"),
+                salt: field_bytes(&fields, "salt"),
                 seq: field_i(&fields, "seq"),
                 num_success: field_i(&fields, "num_success") as i32,
             }
@@ -1442,6 +1442,15 @@ fn field_i(fields: &[AlertField], name: &str) -> i64 {
         .unwrap_or(0)
 }
 
+/// A byte string that the shim passes as hex.
+fn field_bytes(fields: &[AlertField], name: &str) -> Vec<u8> {
+    field_s(fields, name)
+        .as_bytes()
+        .chunks_exact(2)
+        .filter_map(|pair| u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok())
+        .collect()
+}
+
 fn field_s(fields: &[AlertField], name: &str) -> String {
     fields
         .iter()
@@ -1565,7 +1574,7 @@ fn item_alert(what: &str, fields: &[AlertField]) -> AlertKind {
             key: field_s(fields, "key"),
             signature: field_s(fields, "signature"),
             seq: field_i(fields, "seq"),
-            salt: field_s(fields, "salt"),
+            salt: field_bytes(fields, "salt"),
             item: entry_field(fields, "item_hex"),
             authoritative: field_i(fields, "authoritative") != 0,
         },

@@ -198,6 +198,7 @@ impl Session {
     }
 
     /// Removes a torrent. Its handles become invalid; a `TorrentRemoved` alert follows.
+    /// Blocks until the session confirms that the handle is its own; one of another session is an error.
     ///
     /// <!-- libtorrent:session_handle::remove_torrent -->
     /// `remove_torrent()` will close all peer connections associated with the torrent and tell the tracker that we've stopped participating in the swarm. This operation cannot fail. When it completes, you will receive a torrent_removed_alert.

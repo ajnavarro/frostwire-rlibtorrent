@@ -467,7 +467,7 @@ if (auto const* x = dynamic_cast<lt::dht_mutable_item_alert const*>(a)) {
     b.add_str(fv, "key", hash_hex(x->key));
     b.add_str(fv, "signature", hash_hex(x->signature));
     b.add_int(fv, "seq", to_i64(x->seq));
-    b.add_str(fv, "salt", to_std_string(x->salt));
+    b.add_str(fv, "salt", hash_hex(x->salt));
     b.add_int(fv, "authoritative", to_i64(x->authoritative));
     b.finish_fields(o, fv, a);
     return;
@@ -477,7 +477,7 @@ if (auto const* x = dynamic_cast<lt::dht_put_alert const*>(a)) {
     b.add_str(fv, "target", hash_hex(x->target));
     b.add_str(fv, "public_key", hash_hex(x->public_key));
     b.add_str(fv, "signature", hash_hex(x->signature));
-    b.add_str(fv, "salt", to_std_string(x->salt));
+    b.add_str(fv, "salt", hash_hex(x->salt));
     b.add_int(fv, "seq", to_i64(x->seq));
     b.add_int(fv, "num_success", to_i64(x->num_success));
     b.finish_fields(o, fv, a);

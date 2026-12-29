@@ -175,3 +175,96 @@ fn test_v2_only_has_no_v1_piece_hash() {
     assert!(info.info_hash().v1().is_none());
     assert!(info.hash_for_piece(0).is_err());
 }
+
+/// Only the path of a web seed is encoded; the host and the query stay as they are.
+#[test]
+fn test_web_seed_encoding_keeps_host_and_query() {
+    for (url, stored) in [
+        ("http://[::1]:8080/a b", "http://[::1]:8080/a%20b"),
+        ("http://u:p@h.invalid/a b", "http://u:p@h.invalid/a%20b"),
+        (
+            "http://h.invalid/a b?token=x&n=1",
+            "http://h.invalid/a%20b?token=x&n=1",
+        ),
+        ("http://h.invalid/a?q=x y", "http://h.invalid/a?q=x%20y"),
+        (
+            "http://h.invalid/a%20b?t=%2F",
+            "http://h.invalid/a%20b?t=%2F",
+        ),
+        ("http://h.invalid?q=1", "http://h.invalid?q=1"),
+        ("http://h.invalid", "http://h.invalid"),
+        ("not a url", "not a url"),
+    ] {
+        let mut p = rlibtorrent::AddTorrentParams::from_info_hash(metadata().info_hash());
+        p.add_url_seed(url).unwrap();
+        assert_eq!(p.url_seeds(), [stored], "{url}");
+    }
+}
+
+/// A handle of another session is refused: removing by it would drop this session's torrent of the same
+/// hash and delete the other session's files.
+#[test]
+fn test_a_session_refuses_the_handle_of_another() {
+    use rlibtorrent::{AddTorrentParams, RemoveFlags};
+    let dir = TempDir::new("two-sessions");
+    let sessions = [common::loopback_session(), common::loopback_session()];
+    let mut handles = Vec::new();
+    for (i, s) in sessions.iter().enumerate() {
+        let root = dir.path().join(i.to_string());
+        std::fs::create_dir(&root).unwrap();
+        std::fs::write(root.join("data"), [0; 20000]).unwrap();
+        let torrent = CreateTorrent::new()
+            .piece_size(16384)
+            .build(root.join("data"))
+            .unwrap();
+        let mut p = AddTorrentParams::from_bytes(&torrent).unwrap();
+        p.set_save_path(root.to_str().unwrap()).unwrap();
+        handles.push(s.add_torrent(&p).unwrap());
+    }
+    assert_eq!(
+        handles[0].info_hash().unwrap(),
+        handles[1].info_hash().unwrap()
+    );
+    assert!(sessions[1]
+        .remove_torrent(&handles[0], RemoveFlags::DELETE_FILES)
+        .is_err());
+    assert!(handles.iter().all(rlibtorrent::TorrentHandle::in_session));
+    assert!(dir.path().join("0/data").exists());
+    // Its own handle works, and once more is no error while the torrent still exists.
+    sessions[1]
+        .remove_torrent(&handles[1], RemoveFlags::NONE)
+        .unwrap();
+    assert!(!handles[1].in_session());
+    assert!(handles[0].in_session());
+}
+
+/// Alerts belong to libtorrent until the next pop, so two threads must not decode and pop at once.
+#[test]
+fn test_threads_may_pop_alerts_of_one_session_at_once() {
+    use rlibtorrent::AlertKind;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let s = common::loopback_session();
+    let stop = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                while !stop.load(Ordering::Relaxed) {
+                    for alert in s.pop_alerts() {
+                        if let AlertKind::SessionStats { counters } = &alert.kind {
+                            assert!(!counters.is_empty());
+                        }
+                        assert!(alert.type_name().is_some());
+                    }
+                }
+            });
+        }
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while std::time::Instant::now() < end {
+            for _ in 0..200 {
+                s.post_session_stats().unwrap();
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        stop.store(true, Ordering::Relaxed);
+    });
+}

@@ -218,13 +218,14 @@ impl TorrentHandle {
     ///
     /// // In the application's alert loop:
     /// for alert in session.pop_alerts() {
-    ///     match (&alert.kind, &alert.torrent) {
-    ///         (AlertKind::SaveResumeData { params }, Some(torrent)) => {
-    ///             let name = format!("{}.resume", torrent.info_hash()?.to_hex());
+    ///     match &alert.kind {
+    ///         // Take the name from params: the torrent itself may be gone by now.
+    ///         AlertKind::SaveResumeData { params } => {
+    ///             let name = format!("{}.resume", params.info_hash().to_hex());
     ///             std::fs::write(name, params.write_resume_data()?)?;
     ///         }
     ///         // Nothing changed since the last save, or the torrent is being removed.
-    ///         (AlertKind::SaveResumeDataFailed { .. }, _) => {}
+    ///         AlertKind::SaveResumeDataFailed { .. } => {}
     ///         _ => {}
     ///     }
     /// }
@@ -603,7 +604,7 @@ impl TorrentHandle {
         }
     }
 
-    /// Sets piece priorities. Rejects values above 7 and more entries than pieces.
+    /// Sets piece priorities. Rejects values above 7, more entries than pieces, and torrents without metadata.
     pub fn prioritize_pieces(&self, priorities: &[u8]) -> Result<()> {
         if priorities.len() > self.metadata()?.num_pieces() as usize {
             return Err(Error::InvalidArgument("too many piece priorities".into()));
@@ -1155,7 +1156,9 @@ impl Eq for TorrentHandle {}
 
 impl std::hash::Hash for TorrentHandle {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        self.id().hash(state);
+        // Not id(), which becomes 0 when the torrent is gone while the handles stay equal.
+        // SAFETY: raw is live for &self.
+        unsafe { sys::rlt_torrent_identity(self.raw) }.hash(state);
     }
 }
 

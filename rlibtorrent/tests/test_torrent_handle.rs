@@ -447,3 +447,29 @@ fn test_move_storage_modes() {
         bytes(100_000, 3)
     );
 }
+
+/// Equal handles keep equal hashes after the torrent is gone, so a map still finds them.
+#[test]
+fn test_handle_hash_survives_removal() {
+    let (_dir, s, h, _) = setup();
+    let set: std::collections::HashSet<_> = [h.clone()].into();
+    s.remove_torrent(&h, RemoveFlags::NONE).unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while h.is_valid() {
+        assert!(std::time::Instant::now() < deadline, "the torrent lives on");
+        s.pop_alerts();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(set.contains(&h));
+}
+
+/// Without metadata nobody knows how many pieces there are.
+#[test]
+fn test_prioritize_pieces_needs_metadata() {
+    let s = common::loopback_session();
+    let mut p = AddTorrentParams::from_info_hash(rlibtorrent::InfoHash::from_v1([7; 20]));
+    let dir = common::TempDir::new("no-metadata");
+    p.set_save_path(dir.path().to_str().unwrap()).unwrap();
+    let h = s.add_torrent(&p).unwrap();
+    assert!(h.prioritize_pieces(&[]).is_err());
+}
