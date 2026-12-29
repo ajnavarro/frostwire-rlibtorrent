@@ -15,8 +15,8 @@ every named Rust item and Rust `#[test]` function exists and every `n/a` carries
 | scope | ported | n/a | todo | total | parity |
 |---|---:|---:|---:|---:|---:|
 | API | 1678 | 301 | 0 | 1979 | 100% |
-| Tests | 285 | 84 | 0 | 369 | 100% |
-| **Combined** | **1963** | **385** | **0** | **2348** | **100%** |
+| Tests | 288 | 86 | 0 | 374 | 100% |
+| **Combined** | **1966** | **387** | **0** | **2353** | **100%** |
 
 ## API parity
 
@@ -2013,10 +2013,10 @@ every named Rust item and Rust `#[test]` function exists and every `n/a` carries
 
 | status | tests |
 |---|---|
-| ported | 285 |
-| n/a | 84 |
+| ported | 288 |
+| n/a | 86 |
 | todo | 0 |
-| total | 369 |
+| total | 374 |
 
 | jlibtorrent test | status | rust test or reason |
 |---|---|---|
@@ -2086,6 +2086,9 @@ every named Rust item and Rust `#[test]` function exists and every `n/a` carries
 | `EntryCollectionsTest#listViewIsLive` | ported | tests/test_entry::test_live_dictionary_and_list_edits_are_encoded |
 | `EntryCollectionsTest#longShortByteAndBooleanBecomeIntegers` | n/a | Java boxed Long/Short/Byte/Boolean coercion; Rust Entry::Int takes i64 directly |
 | `EntryCollectionsTest#scalarEntries` | ported | tests/test_entry::test_round_trip_of_every_kind |
+| `EntryDataTypeTest#anEntryWithoutAValueIsUndefined` | n/a | the Rust Entry is an enum of the four bencode types; it has no entry without a value |
+| `EntryDataTypeTest#preformattedBytesArePreformatted` | n/a | the Rust Entry is an enum of the four bencode types; it has no preformatted type |
+| `EntryDataTypeTest#theOtherTypesKeepTheirNames` | ported | tests/test_entry::test_each_bencode_type_decodes_to_its_variant |
 | `EntryMapTest#equalDataGivesEqualEntriesAndMaps` | ported | tests/test_entry::test_live_dictionary_and_list_edits_are_encoded |
 | `EntryMapTest#everyMapViewWorks` | ported | tests/test_entry::test_live_dictionary_and_list_edits_are_encoded |
 | `EntryMapTest#keysThatAreNotUtf8StillReachTheirValues` | ported | tests/test_parity_core::test_entry_from_file_and_binary_keys |
@@ -2211,6 +2214,7 @@ every named Rust item and Rust `#[test]` function exists and every `n/a` carries
 | `SessionHandleTest#networkSocketsAndPortMappings` | ported | tests/test_dht_and_filters::test_port_mapping_requests_are_accepted_and_sockets_can_be_reopened |
 | `SessionHandleTest#pauseResumeSettingsAndState` | ported | tests/test_vertical_slice::test_pause_resume_remove_and_resume_data_round_trip |
 | `SessionHandleTest#torrentsAreAddedFoundListedAndRemoved` | ported | tests/test_torrent_handle::test_session_lookup_state_and_settings |
+| `SessionLeechTest#addPieceNeverOverwritesAPieceWeHave` | ported | tests/test_torrent_handle::test_add_piece_never_overwrites_a_piece_we_have |
 | `SessionLeechTest#aDownloadInProgressShowsPeersPiecesAndBlocks` | ported | tests/test_more::test_download_queue_alert_lists_pieces_and_blocks |
 | `SessionLeechTest#aMagnetFetchesItsMetadataFromAPeerAndDownloads` | ported | tests/test_vertical_slice::test_download_from_a_magnet_link_fetches_metadata_then_downloads |
 | `SessionLeechTest#aPieceCanBeAddedFromOutside` | ported | tests/test_parity_session::test_add_piece_from_outside_completes_torrent |
@@ -2277,6 +2281,7 @@ every named Rust item and Rust `#[test]` function exists and every `n/a` carries
 | `StatsMetricTest#testFilePoolMetricNamePrefixes` | ported | tests/test_more::test_stats_metric_names_exist_in_this_libtorrent |
 | `StatsMetricTest#testFilePoolSizeGaugeMetricIndex` | ported | tests/test_more::test_stats_metric_names_exist_in_this_libtorrent |
 | `StatsMetricTest#testListStatsMetric` | ported | tests/test_dht_and_filters::test_stats_metrics_are_named_and_findable |
+| `StatsMetricTest#testPeerSocketTypeGaugesIncludeRtc` | ported | tests/test_more::test_peer_gauges_include_webrtc_in_order |
 | `StringBoundaryTest#binaryKeysAndValuesAreReachableAsBytes` | ported | tests/test_parity_core::test_entry_from_file_and_binary_keys |
 | `StringBoundaryTest#bytesThatAreNotUtf8BecomeReplacementCharactersNotGarbage` | ported | tests/test_parity_core::test_utf8_emoji_and_invalid_utf8_boundaries |
 | `StringBoundaryTest#charactersOutsideTheBmpReachCppAsRealUtf8` | ported | tests/test_parity_core::test_utf8_emoji_and_invalid_utf8_boundaries |

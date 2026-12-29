@@ -266,3 +266,184 @@ fn test_handle_identity_id_and_hash_agree() {
     assert_eq!(set.len(), 1);
     assert_eq!(h.info_hash().unwrap(), h.info_hash().unwrap());
 }
+
+/// Removal leaves the session before the last reference necessarily expires.
+#[test]
+fn test_in_session_tracks_removal() {
+    let (_dir, s, h, _) = setup();
+    assert!(h.in_session());
+    s.remove_torrent(&h, RemoveFlags::NONE).unwrap();
+    assert!(!h.in_session());
+    assert!(
+        wait_for_alert(&s, Duration::from_secs(10), |a| matches!(
+            a.kind,
+            AlertKind::TorrentRemoved { .. }
+        ))
+        .0
+    );
+    assert!(!h.in_session());
+    wait_until_invalid(&h);
+    assert!(!h.in_session());
+}
+
+/// Reject invalid requests synchronously, even on a seed.
+#[test]
+fn test_handle_piece_and_file_bounds() {
+    let (_dir, _s, h, _) = setup();
+    let files = h.file_priorities().unwrap();
+    // The calls that do not block leave the range check to libtorrent, which ignores them.
+    for i in [11, -1] {
+        h.read_piece(i).unwrap();
+        h.set_piece_deadline(i, 100, false).unwrap();
+        h.reset_piece_deadline(i).unwrap();
+        h.set_piece_priority(i, 1).unwrap();
+        assert_ne!(h.piece_priority(i).unwrap(), 1);
+        assert!(h.add_piece(i, &[], false).is_err());
+        assert!(!h.have_piece(i).unwrap());
+    }
+    for i in [4, -1] {
+        h.rename_file(i, "new").unwrap();
+        assert_eq!(h.file_priority(i).unwrap(), 0);
+    }
+    assert_eq!(h.file_priorities().unwrap(), files);
+    assert!(h.rename_file(0, "").is_err());
+    assert!(h.set_piece_priority(0, 8).is_err());
+}
+
+/// Piece injection requires exactly the request length.
+#[test]
+fn test_add_piece_length() {
+    let (_dir, _s, h, _) = setup();
+    for len in [16385, 16383, 0] {
+        assert!(h.add_piece(0, &vec![0; len], false).is_err());
+    }
+}
+
+/// The live setters use the same URL rules as add_torrent_params.
+#[test]
+fn test_live_url_input() {
+    let (_dir, _s, h, _) = setup();
+    assert!(h.add_tracker("bad", 0).is_err());
+    assert!(h
+        .replace_trackers(&[Tracker {
+            url: "bad".into(),
+            tier: 0
+        }])
+        .is_err());
+    let seed = "http://127.0.0.1/a b/";
+    h.add_url_seed(seed).unwrap();
+    assert_eq!(h.url_seeds().unwrap(), ["http://127.0.0.1/a%20b/"]);
+    h.remove_url_seed(seed).unwrap();
+    assert!(h.url_seeds().unwrap().is_empty());
+}
+
+/// SessionLeechTest#addPieceNeverOverwritesAPieceWeHave.
+#[test]
+fn test_add_piece_never_overwrites_a_piece_we_have() {
+    const PIECE: usize = 16384;
+    const TIMEOUT: Duration = Duration::from_secs(10);
+    let src = TempDir::new("piece-source");
+    let dst = TempDir::new("piece-download");
+    let data = bytes(40000, 106);
+    let path = src.path().join("o.bin");
+    std::fs::write(&path, &data).unwrap();
+    let raw = CreateTorrent::new()
+        .piece_size(PIECE as i32)
+        .build(path)
+        .unwrap();
+    let s = loopback_session();
+    let mut p = AddTorrentParams::from_bytes(&raw).unwrap();
+    p.set_save_path(dst.path().to_str().unwrap()).unwrap();
+    let h = s.add_torrent(&p).unwrap();
+    assert!(wait_for_alert(&s, TIMEOUT, |a| matches!(a.kind, AlertKind::TorrentChecked)).0);
+    h.add_piece(0, &data[..PIECE], false).unwrap();
+    assert!(
+        wait_for_alert(&s, TIMEOUT, |a| matches!(
+            a.kind,
+            AlertKind::PieceFinished { piece: 0 }
+        ))
+        .0
+    );
+    assert!(h.have_piece(0).unwrap());
+
+    for overwrite in [true, false] {
+        h.add_piece(0, &[0x5a; PIECE], overwrite).unwrap();
+    }
+    // Piece 1 orders both attempts before the flush on the network thread.
+    h.add_piece(1, &data[PIECE..2 * PIECE], false).unwrap();
+    let check = |a: &rlibtorrent::Alert| {
+        assert!(!matches!(a.kind, AlertKind::HashFailed { piece: 0 }));
+    };
+    assert!(
+        wait_for_alert(&s, TIMEOUT, |a| {
+            check(a);
+            matches!(a.kind, AlertKind::PieceFinished { piece: 1 })
+        })
+        .0
+    );
+    h.flush_cache().unwrap();
+    assert!(
+        wait_for_alert(&s, TIMEOUT, |a| {
+            check(a);
+            a.type_name() == Some("cache_flushed_alert")
+        })
+        .0
+    );
+    assert!(h.have_piece(0).unwrap());
+    let disk = std::fs::read(dst.path().join("o.bin")).unwrap();
+    assert_eq!(&disk[..PIECE], &data[..PIECE]);
+}
+
+/// The live API clamps tiers like the engine does when loading params.
+#[test]
+fn test_live_tracker_tiers() {
+    let (_dir, _s, h, _) = setup();
+    h.add_tracker("http://127.0.0.1/low", -1).unwrap();
+    h.add_tracker("http://127.0.0.1/high", 256).unwrap();
+    let trackers = h.trackers().unwrap();
+    assert_eq!(
+        trackers
+            .iter()
+            .find(|t| t.url.ends_with("/low"))
+            .unwrap()
+            .tier,
+        0
+    );
+    assert_eq!(
+        trackers
+            .iter()
+            .find(|t| t.url.ends_with("/high"))
+            .unwrap()
+            .tier,
+        255
+    );
+}
+
+/// Vector priority updates cannot address nonexistent pieces or exceed top priority.
+#[test]
+fn test_piece_priority_vector_bounds() {
+    let (_dir, _s, h, _) = setup();
+    assert!(h.prioritize_pieces(&[4; 12]).is_err());
+    assert!(h.prioritize_pieces(&[8; 11]).is_err());
+    h.prioritize_pieces(&[4; 11]).unwrap();
+}
+
+/// An unknown move mode must never fall back to replacing files.
+#[test]
+fn test_move_storage_modes() {
+    let (dir, s, h, _) = setup();
+    let path = dir.path().to_str().unwrap();
+    assert!(h.move_storage(path, 5).is_err());
+    h.move_storage(path, 0).unwrap();
+    assert!(
+        wait_for_alert(&s, Duration::from_secs(10), |a| matches!(
+            a.kind,
+            AlertKind::StorageMoved { .. }
+        ))
+        .0
+    );
+    assert_eq!(
+        std::fs::read(dir.path().join("payload/a.bin")).unwrap(),
+        bytes(100_000, 3)
+    );
+}

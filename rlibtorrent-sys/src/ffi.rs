@@ -5,6 +5,8 @@ use std::os::raw::{c_char, c_int, c_void};
 
 extern "C" {
     pub fn rlt_last_error() -> *const c_char;
+    pub fn rlt_valid_tracker_url(url: *const c_char) -> c_int;
+    pub fn rlt_encode_url_seed(url: *const c_char) -> *mut c_char;
     pub fn rlt_libtorrent_version() -> *const c_char;
     pub fn rlt_bytes_free(b: rlt_bytes);
     pub fn rlt_string_free(s: *mut c_char);
@@ -142,6 +144,7 @@ extern "C" {
     pub fn rlt_torrent_clone(t: *const rlt_torrent) -> *mut rlt_torrent;
     pub fn rlt_torrent_free(t: *mut rlt_torrent);
     pub fn rlt_torrent_is_valid(t: *const rlt_torrent) -> c_int;
+    pub fn rlt_torrent_in_session(t: *const rlt_torrent) -> c_int;
     pub fn rlt_torrent_equals(a: *const rlt_torrent, b: *const rlt_torrent) -> c_int;
     pub fn rlt_torrent_id(t: *const rlt_torrent) -> u32;
     pub fn rlt_torrent_info_hash(t: *const rlt_torrent) -> rlt_info_hash;

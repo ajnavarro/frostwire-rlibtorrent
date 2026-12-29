@@ -5,6 +5,7 @@
 
 #include <boost/version.hpp>
 #include <openssl/opensslv.h>
+#include <algorithm>
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
@@ -46,6 +47,8 @@
 #include "libtorrent/settings_pack.hpp"
 #include "libtorrent/torrent_flags.hpp"
 #include "libtorrent/torrent_handle.hpp"
+#include "libtorrent/aux_/parse_url.hpp"
+#include "libtorrent/aux_/escape_string.hpp"
 #include "libtorrent/torrent_info.hpp"
 #include "libtorrent/torrent_status.hpp"
 #include "libtorrent/version.hpp"
@@ -233,6 +236,14 @@ extern "C" {
 // Errors, memory, version
 // ------------------------------------------------------------------------------------------------
 
+int rlt_valid_tracker_url(const char* url)
+{
+    RLT_TRY return lt::aux::is_valid_tracker_url(url) ? 1 : 0; RLT_CATCH(0)
+}
+char* rlt_encode_url_seed(const char* url)
+{
+    RLT_TRY return dup_str(lt::maybe_url_encode(url)); RLT_CATCH(nullptr)
+}
 const char* rlt_last_error(void) { return g_last_error.c_str(); }
 const char* rlt_libtorrent_version(void) { return lt::version(); }
 void rlt_bytes_free(rlt_bytes b) { std::free(b.data); }
@@ -577,7 +588,8 @@ void rlt_atp_set_limits(rlt_atp* a, int32_t upload, int32_t download, int32_t ma
 void rlt_atp_set_file_priorities(rlt_atp* a, const uint8_t* prios, size_t n)
 {
     a->p.file_priorities.clear();
-    for (size_t i = 0; i < n; ++i) a->p.file_priorities.push_back(lt::download_priority_t(prios[i]));
+    for (size_t i = 0; i < n; ++i)
+        a->p.file_priorities.push_back(std::min(lt::download_priority_t(prios[i]), lt::top_priority));
 }
 int64_t rlt_atp_total_downloaded(const rlt_atp* a) { return a->p.total_downloaded; }
 int64_t rlt_atp_total_uploaded(const rlt_atp* a) { return a->p.total_uploaded; }
@@ -695,6 +707,10 @@ rlt_torrent* rlt_torrent_clone(const rlt_torrent* t)
     RLT_TRY return new rlt_torrent{t->h}; RLT_CATCH(nullptr)
 }
 void rlt_torrent_free(rlt_torrent* t) { delete t; }
+int rlt_torrent_in_session(const rlt_torrent* t)
+{
+    RLT_TRY return t && t->h.in_session() ? 1 : 0; RLT_CATCH(0)
+}
 int rlt_torrent_is_valid(const rlt_torrent* t) { return t->h.is_valid() ? 1 : 0; }
 int rlt_torrent_equals(const rlt_torrent* a, const rlt_torrent* b) { return a->h == b->h ? 1 : 0; }
 uint32_t rlt_torrent_id(const rlt_torrent* t) { return t->h.id(); }
@@ -766,7 +782,7 @@ int rlt_torrent_add_tracker(const rlt_torrent* t, const char* url, int32_t tier)
 {
     RLT_TRY
     lt::announce_entry e(url);
-    e.tier = static_cast<std::uint8_t>(tier);
+    e.tier = static_cast<std::uint8_t>(std::clamp(tier, 0, 255));
     t->h.add_tracker(e);
     return 0;
     RLT_CATCH(-1)
@@ -1885,7 +1901,8 @@ int32_t rlt_atp_version(const rlt_atp* a) { return a->p.version; }
 void rlt_atp_set_piece_priorities(rlt_atp* a, const uint8_t* prios, size_t n)
 {
     a->p.piece_priorities.clear();
-    for (size_t i = 0; i < n; ++i) a->p.piece_priorities.push_back(lt::download_priority_t(prios[i]));
+    for (size_t i = 0; i < n; ++i)
+        a->p.piece_priorities.push_back(std::min(lt::download_priority_t(prios[i]), lt::top_priority));
 }
 void rlt_settings_clear(rlt_settings* s) { s->p.clear(); }
 int rlt_settings_clear_name(rlt_settings* s, const char* name)
@@ -2164,22 +2181,32 @@ int rlt_session_peer_class_filter_clear(rlt_session* s)
     return 0;
     RLT_CATCH(-1)
 }
-static lt::socket_type_t kind_to_socket(int32_t k)
+// PeerClassSocket uses the shim's order, independent of alert socket IDs.
+using peer_socket = lt::peer_class_type_filter::socket_type_t;
+static constexpr peer_socket kind_to_socket(int32_t k)
 {
     switch (k) {
-        case 1: return lt::socket_type_t::tcp_ssl;
-        case 2: return lt::socket_type_t::utp;
-        case 3: return lt::socket_type_t::utp_ssl;
-        case 4: return lt::socket_type_t::i2p;
-        case 5: return lt::socket_type_t::rtc;
-        default: return lt::socket_type_t::tcp;
+        case 1: return peer_socket::ssl_tcp_socket;
+        case 2: return peer_socket::utp_socket;
+        case 3: return peer_socket::ssl_utp_socket;
+        case 4: return peer_socket::i2p_socket;
+        case 5: return peer_socket::rtc_socket;
+        default: return peer_socket::tcp_socket;
     }
 }
+
+static_assert(kind_to_socket(0) == peer_socket::tcp_socket);
+static_assert(kind_to_socket(1) == peer_socket::ssl_tcp_socket);
+static_assert(kind_to_socket(2) == peer_socket::utp_socket);
+static_assert(kind_to_socket(3) == peer_socket::ssl_utp_socket);
+static_assert(kind_to_socket(4) == peer_socket::i2p_socket);
+static_assert(kind_to_socket(5) == peer_socket::rtc_socket);
+
 int rlt_session_peer_class_type_add(rlt_session* s, int32_t kind, int32_t class_id)
 {
     RLT_TRY
     std::lock_guard<std::mutex> lock(s->mtx);
-    s->peer_class_type_filter.add(static_cast<lt::peer_class_type_filter::socket_type_t>(kind_to_socket(kind)), lt::peer_class_t(class_id));
+    s->peer_class_type_filter.add(kind_to_socket(kind), lt::peer_class_t(class_id));
     s->s.set_peer_class_type_filter(s->peer_class_type_filter);
     return 0;
     RLT_CATCH(-1)
@@ -2188,7 +2215,7 @@ int rlt_session_peer_class_type_remove(rlt_session* s, int32_t kind, int32_t cla
 {
     RLT_TRY
     std::lock_guard<std::mutex> lock(s->mtx);
-    s->peer_class_type_filter.remove(static_cast<lt::peer_class_type_filter::socket_type_t>(kind_to_socket(kind)), lt::peer_class_t(class_id));
+    s->peer_class_type_filter.remove(kind_to_socket(kind), lt::peer_class_t(class_id));
     s->s.set_peer_class_type_filter(s->peer_class_type_filter);
     return 0;
     RLT_CATCH(-1)

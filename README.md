@@ -13,8 +13,8 @@ DHT, I2P, torrent creation and more), under the same MIT license.
 
 ## Status
 
-In production for [FrostWire CLI](https://github.com/frostwire/frostwire/blob/master/cli/README.md). The engine is the real libtorrent (pinned submodule, RC_2_1 at `5a3b1433d`, the same
-revision as jlibtorrent) behind a small C ABI shim; the Rust API is safe, documented and tested.
+In production for [FrostWire CLI](https://github.com/frostwire/frostwire/blob/master/cli/README.md). The engine is the real libtorrent (pinned submodule, RC_2_1 at `eb6aa2926`
+on master, `5a3b1433d` in the published 0.2.1) behind a small C ABI shim; the Rust API is safe, documented and tested.
 
 - Sessions, settings (generated typed names), torrents from files, magnet links and resume data, alerts
   (all 98 types carry their data), status snapshots, trackers, peers, file and piece priorities.
@@ -36,8 +36,8 @@ Parity with [jlibtorrent](https://github.com/frostwire/frostwire-jlibtorrent) is
 | Scope | Ported | N/A (justified) | Todo | Total | Parity |
 |---|---:|---:|---:|---:|---:|
 | API (types, methods, enums, SWIG) | 1678 | 301 | 0 | 1979 | 100% |
-| Tests (`@Test` -> `#[test]`) | 285 | 84 | 0 | 369 | 100% |
-| **Combined** | **1963** | **385** | **0** | **2348** | **100%** |
+| Tests (`@Test` -> `#[test]`) | 288 | 86 | 0 | 374 | 100% |
+| **Combined** | **1966** | **387** | **0** | **2353** | **100%** |
 
 Missing (`todo`): none. Full row-by-row ledger in [docs/PARITY.md](docs/PARITY.md).
 <!-- PARITY-REPORT:END -->

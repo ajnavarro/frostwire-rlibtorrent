@@ -162,6 +162,22 @@ fn test_stats_metric_names_exist_in_this_libtorrent() {
     }
 }
 
+/// StatsMetricTest#testPeerSocketTypeGaugesIncludeRtc: the peer gauges follow libtorrent's socket types, WebRTC
+/// between I2P and SSL. An index is only good in the libtorrent it was looked up in.
+#[test]
+fn test_peer_gauges_include_webrtc_in_order() {
+    let idx = |n: &str| stats::find_idx(n).unwrap_or_else(|| panic!("no metric {n}"));
+    let i2p = idx("peer.num_i2p_peers");
+    assert_eq!(idx("peer.num_rtc_peers"), i2p + 1);
+    assert_eq!(idx("peer.num_ssl_peers"), i2p + 2);
+    assert_eq!(idx("peer.num_ssl_utp_peers"), i2p + 5);
+    assert_eq!(idx("peer.num_peers_half_open"), i2p + 6);
+    let all = stats::metrics();
+    let rtc = all.iter().find(|m| m.name == "peer.num_rtc_peers").unwrap();
+    assert_eq!(rtc.kind, stats::MetricType::Gauge);
+    assert_eq!(rtc.value_index, i2p + 1);
+}
+
 #[test]
 fn test_build_info_reports_the_pinned_libtorrent() {
     assert_eq!(

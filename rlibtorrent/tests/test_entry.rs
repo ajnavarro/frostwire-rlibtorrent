@@ -2,6 +2,16 @@
 
 use rlibtorrent::Entry;
 
+/// EntryDataTypeTest#theOtherTypesKeepTheirNames.
+#[test]
+fn test_each_bencode_type_decodes_to_its_variant() {
+    assert!(matches!(Entry::decode(b"i1e"), Ok(Entry::Int(1))));
+    assert!(matches!(Entry::decode(b"1:a"), Ok(Entry::Bytes(b)) if b == b"a"));
+    assert!(matches!(Entry::decode(b"le"), Ok(Entry::List(l)) if l.is_empty()));
+    assert!(matches!(Entry::decode(b"de"), Ok(Entry::Dict(d)) if d.is_empty()));
+    assert!(Entry::decode(b"").is_err());
+}
+
 #[test]
 fn test_round_trip_of_every_kind() {
     let e = Entry::dict()

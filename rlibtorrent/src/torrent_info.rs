@@ -239,6 +239,9 @@ impl TorrentInfo {
     /// <!-- libtorrent:torrent_info::piece_size -->
     /// returns the piece size of file with `index`. This will be the same as piece_length(), except for the last piece, which may be shorter.
     pub fn piece_size(&self, piece: i32) -> i32 {
+        if !(0..self.num_pieces()).contains(&piece) {
+            return 0;
+        }
         // SAFETY: raw is live for &self.
         unsafe { sys::rlt_tinfo_piece_size(self.raw, piece) }
     }
@@ -296,7 +299,7 @@ impl TorrentInfo {
         take_bytes(unsafe { sys::rlt_tinfo_metadata(self.raw) })
     }
 
-    /// The SHA-1 hash of a piece (v1 torrents).
+    /// The SHA-1 hash of a piece. V2-only torrents and invalid indices return an error.
     ///
     /// <!-- libtorrent:torrent_info::hash_for_piece -->
     /// `hash_for_piece()` takes a piece-index and returns the 20-bytes sha1-hash for that piece. `hash_for_piece_ptr()` returns a pointer to the 20 byte sha1 digest for the piece. Note that the string is not 0-terminated.
@@ -306,7 +309,10 @@ impl TorrentInfo {
                 "piece {piece} out of range"
             )));
         }
-        // SAFETY: raw is live for &self.
+        if self.info_hash().v1().is_none() {
+            return Err(Error::Libtorrent("torrent has no v1 piece hashes".into()));
+        }
+        // SAFETY: the torrent has v1 hashes and the piece index is valid.
         let v = take_bytes(unsafe { sys::rlt_tinfo_hash_for_piece(self.raw, piece) });
         v.try_into()
             .map_err(|_| Error::Libtorrent("torrent has no v1 piece hashes".into()))
@@ -343,7 +349,7 @@ impl TorrentInfo {
             (0..sys::rlt_tinfo_num_trackers(self.raw))
                 .map(|i| Tracker {
                     url: take_string(sys::rlt_tinfo_tracker_url(self.raw, i)),
-                    tier: sys::rlt_tinfo_tracker_tier(self.raw, i) as u8,
+                    tier: sys::rlt_tinfo_tracker_tier(self.raw, i).clamp(0, 255) as u8,
                 })
                 .collect()
         }
@@ -359,18 +365,48 @@ impl TorrentInfo {
         }
     }
 
-    /// Maps a byte range inside a piece to the files it covers: (file index, offset in file, size).
+    /// Maps a byte range to (file index, offset in file, size) triples.
+    /// Invalid ranges return no slices. A zero-length range identifies the file at
+    /// that position, including the end of the last file at EOF.
     ///
     /// <!-- libtorrent:torrent_info::map_block -->
     /// This function will map a piece index, a byte offset within that piece and a size (in bytes) into the corresponding files with offsets where that data for that piece is supposed to be stored. See file_slice.
     pub fn map_block(&self, piece: i32, offset: i64, size: i32) -> Vec<(i32, i64, i32)> {
-        let mut out = [0i64; 3 * 64];
-        // SAFETY: raw is live; out has room for the 64 triples offered.
-        let n = unsafe {
-            sys::rlt_tinfo_map_block(self.raw, piece, offset, size, out.as_mut_ptr(), 64)
+        if !(0..self.num_pieces()).contains(&piece) || offset < 0 || size < 0 {
+            return Vec::new();
+        }
+        let remaining = self.total_size() - i64::from(piece) * i64::from(self.piece_length());
+        if offset > remaining - i64::from(size) {
+            return Vec::new();
+        }
+
+        let map = |out: &mut [i64]| {
+            // SAFETY: the range is valid and out holds the advertised number of triples.
+            unsafe {
+                sys::rlt_tinfo_map_block(
+                    self.raw,
+                    piece,
+                    offset,
+                    size,
+                    out.as_mut_ptr(),
+                    out.len() / 3,
+                )
+            }
         };
-        (0..n.min(64))
-            .map(|i| (out[i * 3] as i32, out[i * 3 + 1], out[i * 3 + 2] as i32))
+        let mut small = [0i64; 3 * 64];
+        let n = map(&mut small);
+        // The shim returns the full count even when the stack buffer was too small.
+        let mut large;
+        let slices = if n > small.len() / 3 {
+            large = vec![0; n * 3];
+            let written = map(&mut large);
+            &large[..written * 3]
+        } else {
+            &small[..n * 3]
+        };
+        slices
+            .chunks_exact(3)
+            .map(|v| (v[0] as i32, v[1], v[2] as i32))
             .collect()
     }
 
@@ -384,6 +420,11 @@ impl TorrentInfo {
         if file < 0 || file >= self.num_files() {
             return Err(Error::InvalidArgument(format!("file {file} out of range")));
         }
+        // SAFETY: the file index was checked against this immutable torrent.
+        let len = unsafe { sys::rlt_tinfo_file_size(self.raw, file) };
+        if offset < 0 || size < 0 || offset > len - i64::from(size) {
+            return Err(Error::InvalidArgument(format!("range outside file {file}")));
+        }
         let mut out = [0i32; 3];
         // SAFETY: raw is live; out holds three i32.
         crate::ffi_util::check(unsafe {
@@ -392,11 +433,14 @@ impl TorrentInfo {
         Ok((out[0], out[1], out[2]))
     }
 
-    /// The piece size to use for requests (the last piece may be shorter than the piece length).
+    /// The request size, or zero for an out-of-range piece.
     ///
     /// <!-- libtorrent:torrent_info::piece_size_for_req -->
     /// returns the piece size appropriate for computing request lengths. for v2-only torrents, pieces at the end of files may be shorter than the main piece size. For v1 and hybrid torrents, piece sizes must be full (except for the last piece) in order to correctly compute the piece hash. Note: this is not a trivial accessor. For v2-only torrents it calls file_storage::piece_size2(), which performs an O(log n) upper_bound over the file list to find the file boundary that may shorten the piece. Cache the result when calling it repeatedly for the same piece in a hot path.
     pub fn piece_size_for_req(&self, piece: i32) -> i32 {
+        if !(0..self.num_pieces()).contains(&piece) {
+            return 0;
+        }
         // SAFETY: raw is live for &self.
         unsafe { sys::rlt_tinfo_piece_size_for_req(self.raw, piece) }
     }

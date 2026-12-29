@@ -14,6 +14,26 @@ pub(crate) fn cstring(s: &str) -> Result<CString> {
         .map_err(|_| Error::InvalidArgument(format!("string contains a NUL byte: {s:?}")))
 }
 
+/// Validate with the same scheme and encoding rules as parsed trackers.
+pub(crate) fn tracker_url(url: &str) -> Result<CString> {
+    let c = cstring(url)?;
+    // SAFETY: c is NUL-terminated and live for the call.
+    if unsafe { sys::rlt_valid_tracker_url(c.as_ptr()) } == 0 {
+        return Err(Error::InvalidArgument(
+            "invalid or unencoded tracker URL".into(),
+        ));
+    }
+    Ok(c)
+}
+
+/// Encode paths as libtorrent does when loading a web seed.
+pub(crate) fn seed_url(url: &str) -> Result<CString> {
+    let c = cstring(url)?;
+    // SAFETY: c is live for the call. The returned string belongs to the caller.
+    let ptr = check_ptr(unsafe { sys::rlt_encode_url_seed(c.as_ptr()) })?;
+    cstring(&take_string(ptr))
+}
+
 /// The message of the last failed shim call on this thread.
 pub(crate) fn last_error() -> String {
     // SAFETY: rlt_last_error returns a NUL-terminated string valid until the next shim call on this

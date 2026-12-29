@@ -1,7 +1,7 @@
 //! A handle to a torrent inside a session: [`TorrentHandle`], the equivalent of jlibtorrent's `TorrentHandle`.
 
 use crate::error::{Error, Result};
-use crate::ffi_util::{check, check_ptr, cstring, take_bytes, take_string};
+use crate::ffi_util::{check, check_ptr, cstring, seed_url, take_bytes, take_string, tracker_url};
 use crate::flags::{PauseFlags, ResumeDataFlags, StatusFlags, TorrentFlags};
 use crate::info_hash::InfoHash;
 use crate::peer_networks::PeerNetworks;
@@ -63,7 +63,7 @@ impl TorrentHandle {
         self.raw
     }
 
-    /// True while the torrent is in its session.
+    /// True while the torrent object exists. Use [`Self::in_session`] to check membership.
     ///
     /// <!-- libtorrent:torrent_handle::is_valid -->
     /// Returns true if this handle refers to a valid torrent and false if it hasn't been initialized or if the torrent it refers to has been removed from the session AND destructed.
@@ -467,20 +467,21 @@ impl TorrentHandle {
         })
     }
 
-    /// Adds a tracker.
+    /// Adds a percent-encoded tracker URL. Invalid URLs return an error.
+    /// Tiers are clamped to 0 through 255. Libtorrent keeps at most 500 live trackers.
     pub fn add_tracker(&self, url: &str, tier: i32) -> Result<()> {
         self.ensure_valid()?;
-        let c = cstring(url)?;
+        let c = tracker_url(url)?;
         // SAFETY: raw is live; c is valid for the call.
         check(unsafe { sys::rlt_torrent_add_tracker(self.raw, c.as_ptr(), tier) })
     }
 
-    /// Replaces all trackers.
+    /// Replaces all trackers after validating every encoded URL.
     pub fn replace_trackers(&self, trackers: &[Tracker]) -> Result<()> {
         self.ensure_valid()?;
         let urls: Vec<_> = trackers
             .iter()
-            .map(|t| cstring(&t.url))
+            .map(|t| tracker_url(&t.url))
             .collect::<Result<_>>()?;
         let ptrs: Vec<_> = urls.iter().map(|c| c.as_ptr()).collect();
         let tiers: Vec<i32> = trackers.iter().map(|t| i32::from(t.tier)).collect();
@@ -532,7 +533,7 @@ impl TorrentHandle {
         }
     }
 
-    /// Adds a web seed.
+    /// Adds a web seed, encoding its path as for a parsed magnet.
     ///
     /// <!-- libtorrent:torrent_handle::add_url_seed -->
     /// `add_url_seed()` adds another url to the torrent's list of url seeds. If the given url already exists in that list, the call has no effect. The torrent will connect to the server and try to download pieces from it, unless it's paused, queued, checking or seeding. `remove_url_seed()` removes the given url if it exists already. `url_seeds()` return a set of the url seeds currently in this torrent. Note that URLs that fails may be removed automatically from the list.
@@ -540,7 +541,7 @@ impl TorrentHandle {
     /// See http-seeding_ for more information.
     pub fn add_url_seed(&self, url: &str) -> Result<()> {
         self.ensure_valid()?;
-        let c = cstring(url)?;
+        let c = seed_url(url)?;
         // SAFETY: raw is live; c is valid for the call.
         check(unsafe { sys::rlt_torrent_add_url_seed(self.raw, c.as_ptr()) })
     }
@@ -548,7 +549,7 @@ impl TorrentHandle {
     /// Removes a web seed.
     pub fn remove_url_seed(&self, url: &str) -> Result<()> {
         self.ensure_valid()?;
-        let c = cstring(url)?;
+        let c = seed_url(url)?;
         // SAFETY: raw is live; c is valid for the call.
         check(unsafe { sys::rlt_torrent_remove_url_seed(self.raw, c.as_ptr()) })
     }
@@ -602,9 +603,14 @@ impl TorrentHandle {
         }
     }
 
-    /// Sets the priority of every piece (one entry per piece).
+    /// Sets piece priorities. Rejects values above 7 and more entries than pieces.
     pub fn prioritize_pieces(&self, priorities: &[u8]) -> Result<()> {
-        self.ensure_valid()?;
+        if priorities.len() > self.metadata()?.num_pieces() as usize {
+            return Err(Error::InvalidArgument("too many piece priorities".into()));
+        }
+        if priorities.iter().any(|&priority| priority > 7) {
+            return Err(Error::InvalidArgument("priority exceeds 7".into()));
+        }
         // SAFETY: raw is live; the slice is valid for the call.
         check(unsafe {
             sys::rlt_torrent_prioritize_pieces(self.raw, priorities.as_ptr(), priorities.len())
@@ -689,19 +695,38 @@ impl TorrentHandle {
         check(unsafe { sys::rlt_torrent_post_download_queue(self.raw) })
     }
 
-    /// True while the torrent is part of its session; same as [`TorrentHandle::is_valid`].
+    /// Blocks until the session confirms membership. Removed or expired handles return false.
     ///
     /// <!-- libtorrent:torrent_handle::in_session -->
     /// Returns true if the torrent is in the session. It returns true before session::remove_torrent() is called, and false afterward.
     ///
     /// Note that this is a blocking function, unlike torrent_handle::is_valid() which returns immediately.
     pub fn in_session(&self) -> bool {
-        self.is_valid()
+        // SAFETY: self owns the handle wrapper even after the torrent expires.
+        unsafe { sys::rlt_torrent_in_session(self.raw) != 0 }
     }
 
-    /// Sets one piece's priority.
+    fn metadata(&self) -> Result<TorrentInfo> {
+        self.torrent_info()?
+            .ok_or_else(|| Error::InvalidArgument("torrent metadata unavailable".into()))
+    }
+
+    fn checked_piece(&self, piece: i32) -> Result<TorrentInfo> {
+        let info = self.metadata()?;
+        if !(0..info.num_pieces()).contains(&piece) {
+            return Err(Error::InvalidArgument(format!(
+                "piece {piece} out of range"
+            )));
+        }
+        Ok(info)
+    }
+
+    /// Sets one piece's priority (0 through 7). Does not block; libtorrent ignores a piece the torrent lacks.
     pub fn set_piece_priority(&self, piece: i32, priority: u8) -> Result<()> {
         self.ensure_valid()?;
+        if priority > 7 {
+            return Err(Error::InvalidArgument("priority exceeds 7".into()));
+        }
         // SAFETY: raw is live.
         check(unsafe { sys::rlt_torrent_set_piece_priority(self.raw, piece, priority) })
     }
@@ -745,6 +770,8 @@ impl TorrentHandle {
     }
 
     /// Moves the files to another directory (progress arrives as storage alerts).
+    /// Accepts native modes 0 through 4. Unknown modes return an error before
+    /// libtorrent can substitute its default of replacing existing files.
     ///
     /// <!-- libtorrent:torrent_handle::move_storage -->
     /// Moves the file(s) that this torrent are currently seeding from or downloading to. If the given `save_path` is not located on the same drive as the original save path, the files will be copied to the new drive and removed from their original location. This will block all other disk IO, and other torrents download and upload rates may drop while copying the file.
@@ -766,6 +793,9 @@ impl TorrentHandle {
     /// When copying files, sparse regions are not likely to be preserved. This makes it proportionally more expensive to move a large torrent when only few pieces have been downloaded, since the files are then allocated with zeros in the destination directory.
     pub fn move_storage(&self, path: &str, flags: u8) -> Result<()> {
         self.ensure_valid()?;
+        if flags > 4 {
+            return Err(Error::InvalidArgument("invalid move_storage mode".into()));
+        }
         let c = cstring(path)?;
         // SAFETY: raw is live; c is valid for the call.
         check(unsafe { sys::rlt_torrent_move_storage(self.raw, c.as_ptr(), flags) })
@@ -777,6 +807,9 @@ impl TorrentHandle {
     /// Renames the file with the given index asynchronously. The rename operation is complete when either a file_renamed_alert or file_rename_failed_alert is posted. `new_name` must not be empty.
     pub fn rename_file(&self, file: i32, name: &str) -> Result<()> {
         self.ensure_valid()?;
+        if name.is_empty() {
+            return Err(Error::InvalidArgument("empty file name".into()));
+        }
         let c = cstring(name)?;
         // SAFETY: raw is live; c is valid for the call.
         check(unsafe { sys::rlt_torrent_rename_file(self.raw, file, c.as_ptr()) })
@@ -854,7 +887,10 @@ impl TorrentHandle {
         check(unsafe { sys::rlt_torrent_read_piece(self.raw, piece) })
     }
 
-    /// Hands libtorrent the bytes of a piece (for a torrent in a custom storage flow).
+    /// Supplies exactly [`TorrentInfo::piece_size_for_req`] bytes for a known piece.
+    /// Invalid indices and lengths return an error. The `overwrite` argument is retained
+    /// for compatibility. Libtorrent ignores it and writes only missing blocks.
+    /// Retry a failed piece after its hash failure alert.
     ///
     /// <!-- libtorrent:torrent_handle::add_piece -->
     /// This function will write `data` to the storage as piece `piece`, as if it had been downloaded from a peer.
@@ -871,7 +907,12 @@ impl TorrentHandle {
     ///
     /// The overload taking a `std::vector<char>` is not blocking, it will send the buffer to the main thread and return immediately.
     pub fn add_piece(&self, piece: i32, data: &[u8], overwrite: bool) -> Result<()> {
-        self.ensure_valid()?;
+        let expected = self.checked_piece(piece)?.piece_size_for_req(piece);
+        if data.len() != expected as usize || data.is_empty() {
+            return Err(Error::InvalidArgument(format!(
+                "piece {piece} requires {expected} bytes"
+            )));
+        }
         // SAFETY: raw is live; data is valid for the call (the shim copies it).
         check(unsafe {
             sys::rlt_torrent_add_piece(

@@ -6,7 +6,7 @@ use crate::add_torrent_params::AddTorrentParams;
 use crate::alert::{self, Alert};
 use crate::ed25519::{PublicKey, SecretKey};
 use crate::entry::Entry;
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::ffi_util::{check, check_ptr, cstring, take_bytes};
 use crate::flags::{RemoveFlags, SaveStateFlags, SessionFlags, StatusFlags};
 use crate::info_hash::InfoHash;
@@ -467,9 +467,20 @@ impl Session {
         })
     }
 
-    /// Stores an immutable item (BEP 44) and returns its target hash (SHA-1 of the bencoded value).
-    pub fn dht_put_immutable(&self, value: &Entry) -> Result<[u8; 20]> {
+    fn encode_dht_item(value: &Entry) -> Result<Vec<u8>> {
         let b = value.encode();
+        if b.len() > 1000 {
+            return Err(Error::InvalidArgument(
+                "BEP 44 encoded value exceeds 1000 bytes".into(),
+            ));
+        }
+        Ok(b)
+    }
+
+    /// Stores an immutable item (BEP 44) and returns its target hash (SHA-1 of the bencoded value).
+    /// Returns an error if the bencoded value exceeds 1000 bytes.
+    pub fn dht_put_immutable(&self, value: &Entry) -> Result<[u8; 20]> {
+        let b = Self::encode_dht_item(value)?;
         // SAFETY: raw is live; b is valid for the call; take_bytes frees the result.
         let v = take_bytes(unsafe {
             sys::rlt_session_dht_put_immutable(self.raw, b.as_ptr(), b.len())
@@ -483,8 +494,18 @@ impl Session {
         check(unsafe { sys::rlt_session_dht_get_immutable(self.raw, target.as_ptr()) })
     }
 
+    fn check_mutable_salt(salt: &[u8]) -> Result<()> {
+        if salt.len() > 64 {
+            return Err(Error::InvalidArgument(
+                "BEP 44 salt exceeds 64 bytes".into(),
+            ));
+        }
+        Ok(())
+    }
+
     /// Stores a signed mutable item (BEP 44) under `public` and `salt` with sequence number `seq`
     /// (BEP 46 torrent pointers use the same call). A `DhtPut` alert reports the outcome.
+    /// Returns an error for salts over 64 bytes or bencoded values over 1000 bytes.
     pub fn dht_put_mutable(
         &self,
         public: &PublicKey,
@@ -493,7 +514,8 @@ impl Session {
         seq: i64,
         value: &Entry,
     ) -> Result<()> {
-        let b = value.encode();
+        Self::check_mutable_salt(salt)?;
+        let b = Self::encode_dht_item(value)?;
         // SAFETY: raw is live; every pointer is valid for the call and copied by the shim.
         check(unsafe {
             sys::rlt_session_dht_put_mutable(
@@ -509,8 +531,9 @@ impl Session {
         })
     }
 
-    /// Requests a mutable item; it arrives as a `DhtMutableItem` alert.
+    /// Requests a mutable item with at most 64 salt bytes. It arrives as a `DhtMutableItem` alert.
     pub fn dht_get_mutable(&self, public: &PublicKey, salt: &[u8]) -> Result<()> {
+        Self::check_mutable_salt(salt)?;
         // SAFETY: raw is live; the key and salt are valid for the call.
         check(unsafe {
             sys::rlt_session_dht_get_mutable(self.raw, public.as_ptr(), salt.as_ptr(), salt.len())

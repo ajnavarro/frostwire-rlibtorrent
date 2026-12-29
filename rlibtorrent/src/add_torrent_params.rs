@@ -1,7 +1,7 @@
 //! Parameters for adding a torrent: [`AddTorrentParams`], the equivalent of jlibtorrent's `AddTorrentParams`.
 
 use crate::error::{Error, Result};
-use crate::ffi_util::{check, check_ptr, cstring, take_bytes, take_string};
+use crate::ffi_util::{check, check_ptr, cstring, seed_url, take_bytes, take_string, tracker_url};
 use crate::flags::TorrentFlags;
 use crate::info_hash::InfoHash;
 use crate::peer_networks::PeerNetworks;
@@ -72,6 +72,8 @@ impl AddTorrentParams {
     }
 
     /// Params from bencoded resume data (as saved by [`AddTorrentParams::write_resume_data`]).
+    /// During file checking, the saved piece bitfield may cover only the checked
+    /// prefix, rounded down to a multiple of eight pieces. Checking resumes there.
     pub fn from_resume_data(data: &[u8]) -> Result<Self> {
         // SAFETY: data is a valid slice for the call.
         Self::from_raw(unsafe { sys::rlt_atp_read_resume(data.as_ptr(), data.len()) })
@@ -174,9 +176,9 @@ impl AddTorrentParams {
         (!p.is_null()).then(|| TorrentInfo::from_raw(p).expect("non-null"))
     }
 
-    /// Adds a tracker in a tier.
+    /// Adds a percent-encoded tracker URL in a tier. Invalid URLs return an error.
     pub fn add_tracker(&mut self, url: &str, tier: i32) -> Result<&mut Self> {
-        let c = cstring(url)?;
+        let c = tracker_url(url)?;
         // SAFETY: raw is live; c is valid for the call.
         unsafe { sys::rlt_atp_add_tracker(self.raw, c.as_ptr(), tier) };
         Ok(self)
@@ -202,9 +204,9 @@ impl AddTorrentParams {
         }
     }
 
-    /// Adds a web seed (BEP 19 URL seed).
+    /// Adds a BEP 19 web seed, encoding its path as for a parsed magnet.
     pub fn add_url_seed(&mut self, url: &str) -> Result<&mut Self> {
-        let c = cstring(url)?;
+        let c = seed_url(url)?;
         // SAFETY: raw is live; c is valid for the call.
         unsafe { sys::rlt_atp_add_url_seed(self.raw, c.as_ptr()) };
         Ok(self)
@@ -270,8 +272,8 @@ impl AddTorrentParams {
     }
 
     /// The v2 leaf hashes that were verified against the root hash, one `Vec<bool>` per file, from resume
-    /// data (jlibtorrent `get_verified_leaf_hashes()`). Empty when the params carry none, which for a v2
-    /// torrent with merkle trees means every leaf hash is verified.
+    /// data (jlibtorrent `get_verified_leaf_hashes()`). Missing or empty bitfields mark no
+    /// leaves verified. Only torrents with 16 KiB pieces save leaf hashes.
     pub fn verified_leaf_hashes(&self) -> Vec<Vec<bool>> {
         // SAFETY: raw is live; the buffer passed has exactly the capacity reported to the call.
         unsafe {
@@ -324,7 +326,7 @@ impl AddTorrentParams {
         self
     }
 
-    /// Initial per-file priorities (0 skips the file, 4 is normal, 7 is top).
+    /// Initial per-file priorities (0 skips, 4 is normal). Values above 7 are clamped to 7.
     pub fn set_file_priorities(&mut self, priorities: &[u8]) -> &mut Self {
         // SAFETY: raw is live; the slice is valid for the call (the shim copies it).
         unsafe {
@@ -395,7 +397,7 @@ impl AddTorrentParams {
         unsafe { sys::rlt_atp_version(self.raw) }
     }
 
-    /// Initial per-piece priorities.
+    /// Initial per-piece priorities. Values above 7 are clamped to 7.
     pub fn set_piece_priorities(&mut self, priorities: &[u8]) -> &mut Self {
         // SAFETY: raw is live; the slice is valid for the call.
         unsafe {

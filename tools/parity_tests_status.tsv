@@ -249,6 +249,7 @@ SessionLeechTest#aMagnetFetchesItsMetadataFromAPeerAndDownloads	ported	tests/tes
 SessionLeechTest#fetchMagnetReturnsTheTorrentFileOfAPeer	ported	tests/test_manager::test_fetch_magnet_returns_a_torrent_file_with_the_same_info_hash
 SessionLeechTest#removeKeepsOrDeletesTheFiles	ported	tests/test_parity_session::test_remove_keeps_or_deletes_files
 SessionLeechTest#storageOfIncompleteTorrentsIsMoved	ported	tests/test_parity_session::test_move_storage_relocates_files
+SessionLeechTest#addPieceNeverOverwritesAPieceWeHave	ported	tests/test_torrent_handle::test_add_piece_never_overwrites_a_piece_we_have
 SessionLeechTest#aPieceCanBeAddedFromOutside	ported	tests/test_parity_session::test_add_piece_from_outside_completes_torrent
 
 # --- SessionManagerLifecycleTest (10) & SessionManagerTest (1) ---
@@ -316,12 +317,18 @@ Sha256HashTest#sha256Vectors	n/a	SWIG sha256_hash_vector wrapper; Rust uses Vec<
 Sha256HashTest#sha1Basics	ported	tests/test_manager::test_sha_hash_types
 Sha256HashTest#sha1Vectors	n/a	SWIG sha1_hash_vector wrapper; Rust uses Vec<Sha1Hash>
 
-# --- StatsMetricTest (5) ---
+# --- StatsMetricTest (6) ---
+StatsMetricTest#testPeerSocketTypeGaugesIncludeRtc	ported	tests/test_more::test_peer_gauges_include_webrtc_in_order
 StatsMetricTest#testListStatsMetric	ported	tests/test_dht_and_filters::test_stats_metrics_are_named_and_findable
 StatsMetricTest#testFilePoolCounterMetricIndices	ported	tests/test_more::test_stats_metric_names_exist_in_this_libtorrent
 StatsMetricTest#testFilePoolSizeGaugeMetricIndex	ported	tests/test_more::test_stats_metric_names_exist_in_this_libtorrent
 StatsMetricTest#testFilePoolMetricIndicesAreUnique	ported	tests/test_dht_and_filters::test_stats_metrics_are_named_and_findable
 StatsMetricTest#testFilePoolMetricNamePrefixes	ported	tests/test_more::test_stats_metric_names_exist_in_this_libtorrent
+
+# --- EntryDataTypeTest (3) ---
+EntryDataTypeTest#anEntryWithoutAValueIsUndefined	n/a	the Rust Entry is an enum of the four bencode types; it has no entry without a value
+EntryDataTypeTest#preformattedBytesArePreformatted	n/a	the Rust Entry is an enum of the four bencode types; it has no preformatted type
+EntryDataTypeTest#theOtherTypesKeepTheirNames	ported	tests/test_entry::test_each_bencode_type_decodes_to_its_variant
 
 # --- StringBoundaryTest (4) ---
 StringBoundaryTest#charactersOutsideTheBmpReachCppAsRealUtf8	ported	tests/test_parity_core::test_utf8_emoji_and_invalid_utf8_boundaries

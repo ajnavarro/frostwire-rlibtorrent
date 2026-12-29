@@ -68,6 +68,7 @@ impl CreateTorrent {
     }
 
     /// Adds a tracker in its own tier (the n-th call is tier n).
+    /// Tracker URLs are stored verbatim. Readers filter unsupported schemes.
     pub fn tracker(mut self, url: &str) -> Self {
         let tier = i32::try_from(self.trackers.len()).unwrap_or(i32::MAX);
         self.trackers.push((url.to_string(), tier));
@@ -75,6 +76,7 @@ impl CreateTorrent {
     }
 
     /// Adds a tracker in an explicit tier.
+    /// Tracker URLs are stored verbatim. Readers filter unsupported schemes.
     pub fn tracker_in_tier(mut self, url: &str, tier: i32) -> Self {
         self.trackers.push((url.to_string(), tier));
         self

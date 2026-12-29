@@ -2,11 +2,32 @@
 
 ## Unreleased
 
+* libtorrent `eb6aa2926` (RC_2_1 head of 2026-12-28), from `5a3b1433d`: 157 commits with 36 numbered security fixes
+  (ANT-2026). What they change for you:
+  * Security: stricter handling of what peers send (unsolicited blocks, request queue sizes, data that arrives while
+    files are checked), of SSL torrent certificates, UPnP devices, SOCKS5 logins, DHT items and symbolic links in
+    torrents. At most 500 trackers are loaded per torrent.
+  * I2P: incoming connections and the SAM session recover after the I2P router restarts, two peers that connect to
+    each other at the same moment keep one connection, and destinations are looked up only when connecting.
+  * BitTorrent v2 and hybrid torrents: no more failures when a piece fails twice, and no endless hash requests.
+  * uTP: receive windows fit the UDP socket's real buffer; better retransmission and selective acknowledgements.
+  * Storage: `move_storage` to the same folder works, and moving or renaming is safe with symbolic links.
+  * macOS: trusted root certificates come from the system keychain. Programs link the `Security` framework.
+* `TorrentHandle::in_session` asks the session, so it is false as soon as a torrent is removed. It returned
+  `is_valid`, which can stay true for a while. It blocks, as in libtorrent.
+* Bad arguments no longer reach libtorrent's unchecked code: `prioritize_pieces` with too many entries, priorities
+  above 7, `add_piece` with a wrong index or length, and `map_block`, `map_file`, `piece_size` and
+  `hash_for_piece` outside the torrent. `map_block` returns every slice; it stopped at 64.
+* Peer class filters apply to the socket type you name: uTP, SSL over TCP and SSL over uTP were mixed up.
+* Behaviour change: `add_tracker` and `replace_trackers` return an error for a URL that libtorrent would not announce
+  to, such as one with unencoded characters, or `wss://` without the `webtorrent` feature. Web seed paths are encoded.
+* Behaviour change: DHT items over 1000 bytes and salts over 64 bytes are errors instead of puts that never succeed.
+* `add_piece` never overwrites a block that was already downloaded; libtorrent ignores `overwrite` now.
 * Docs: autosave resume data with `save_resume_data(ResumeDataFlags::ONLY_IF_MODIFIED)`, which does not block, with
   an example; `need_save_resume_data` says why it blocks.
 * Keep CI, dependency audits and fuzz checks running on the renamed master branch.
 * Fix the optional WebTorrent build by linking libdatachannel and its static dependencies.
-* Verify the test inventory against jlibtorrent 2.1.3.3 in CI and exercise WSS tracker announces on loopback,
+* Verify the test inventory against jlibtorrent 2.1.3.6 (unreleased) in CI and exercise WSS tracker announces on loopback,
   settings defaults and chaining, session overrides, SHA-256 boundaries, and bencoded dictionary edits.
 
 ## 0.2.1 (2026-12-13), Windows (MSVC) build fixed
