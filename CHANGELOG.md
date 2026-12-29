@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.0 (2026-12-29), 38 libtorrent security fixes and safer arguments
 
 * libtorrent `a6e765b6d` (RC_2_1 head of 2026-12-29), from `5a3b1433d`: 161 commits with 38 numbered security fixes
   (ANT-2026). What they change for you:
@@ -14,17 +14,28 @@
   * uTP: receive windows fit the UDP socket's real buffer; better retransmission and selective acknowledgements.
   * Storage: `move_storage` to the same folder works, and moving or renaming is safe with symbolic links.
   * macOS: trusted root certificates come from the system keychain. Programs link the `Security` framework.
+* Security: threads may call `pop_alerts` on one session at the same time. One could read alerts that the other had
+  just freed, which crashed the program.
+* `remove_torrent` refuses a handle of another session. It removed this session's torrent of the same info hash, and
+  with `DELETE_FILES` deleted the files of the other session. It waits for the session now.
 * `TorrentHandle::in_session` asks the session, so it is false as soon as a torrent is removed. It returned
   `is_valid`, which can stay true for a while. It blocks, as in libtorrent.
 * Bad arguments no longer reach libtorrent's unchecked code: `prioritize_pieces` with too many entries, priorities
-  above 7, `add_piece` with a wrong index or length, and `map_block`, `map_file`, `piece_size` and
-  `hash_for_piece` outside the torrent. `map_block` returns every slice; it stopped at 64.
+  above 7, unknown `move_storage` modes, an empty name in `rename_file`, `add_piece` with a wrong index or length, and
+  `map_block`, `map_file`, `piece_size` and `hash_for_piece` outside the torrent. `map_block` returns every slice; it
+  stopped at 64.
 * Peer class filters apply to the socket type you name: uTP, SSL over TCP and SSL over uTP were mixed up.
 * Behaviour change: `add_tracker` and `replace_trackers` return an error for a URL that libtorrent would not announce
-  to, such as one with unencoded characters, or `wss://` without the `webtorrent` feature. Web seed paths are encoded.
+  to, such as one with unencoded characters, or `wss://` without the `webtorrent` feature. The paths of web
+  seeds are encoded.
 * Behaviour change: IP, port and peer class filter ranges whose ends are reversed are errors. A reversed range
   blocked every address above its first end, or corrupted the filter. The session's filters also refuse ranges
   that mix IPv4 and IPv6.
+* Behaviour change: the `salt` of the `DhtPut` and `DhtMutableItem` alerts is a `Vec<u8>`, and hex in `Alert::fields`.
+  As a `String` it lost everything after a zero byte, and `dht_get_mutable_item` never found such items.
+* Behaviour change: `prioritize_pieces` is an error while the torrent has no metadata, also with an empty list.
+  Tracker tiers above 255 count as 255 instead of starting again at 0.
+* A `TorrentHandle` keeps its hash after its torrent is gone, so maps still find it. `Entry` implements `Hash`.
 * Behaviour change: DHT items over 1000 bytes and salts over 64 bytes are errors instead of puts that never succeed.
 * `add_piece` never overwrites a block that was already downloaded; libtorrent ignores `overwrite` now.
 * Docs: autosave resume data with `save_resume_data(ResumeDataFlags::ONLY_IF_MODIFIED)`, which does not block, with

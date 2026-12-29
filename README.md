@@ -13,8 +13,8 @@ DHT, I2P, torrent creation and more), under the same MIT license.
 
 ## Status
 
-In production for [FrostWire CLI](https://github.com/frostwire/frostwire/blob/master/cli/README.md). The engine is the real libtorrent (pinned submodule, RC_2_1 at `a6e765b6d`
-on master, `5a3b1433d` in the published 0.2.1) behind a small C ABI shim; the Rust API is safe, documented and tested.
+In production for [FrostWire CLI](https://github.com/frostwire/frostwire/blob/master/cli/README.md). The engine is the real libtorrent (pinned submodule, RC_2_1 at
+`a6e765b6d`) behind a small C ABI shim; the Rust API is safe, documented and tested.
 
 - Sessions, settings (generated typed names), torrents from files, magnet links and resume data, alerts
   (all 98 types carry their data), status snapshots, trackers, peers, file and piece priorities.
@@ -26,7 +26,8 @@ on master, `5a3b1433d` in the published 0.2.1) behind a small C ABI shim; the Ru
   rlibtorrent type to the jlibtorrent class it mirrors.
 - Proven over loopback in tests (two sessions in one process, no internet).
 
-Version 0.2.1 matches jlibtorrent 2.1.3.2 (libtorrent `5a3b1433d`, per-torrent I2P control with `PeerNetworks`) and builds on Windows (MSVC); see the [CHANGELOG](CHANGELOG.md).
+Version 0.3.0 has libtorrent `a6e765b6d` with 38 numbered security fixes, and refuses bad arguments that used to reach
+libtorrent unchecked; see the [CHANGELOG](CHANGELOG.md).
 
 ## JLibtorrent Parity
 

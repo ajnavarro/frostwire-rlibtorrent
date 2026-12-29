@@ -14,13 +14,14 @@ readme = "../README.md"
 # crates.io package name carries the frostwire- prefix.
 keywords = ["bittorrent", "libtorrent", "torrent", "dht", "i2p"]
 categories = ["network-programming", "api-bindings"]
-include = ["/src", "/benches", "/tests", "/examples", "/LICENSE.md", "/THIRD_PARTY.md"]
+# test_parity_ledger.rs reads docs/, which is not in the package.
+include = ["/src", "/benches", "/tests", "!/tests/test_parity_ledger.rs", "/examples", "/LICENSE.md", "/THIRD_PARTY.md"]
 
 [lib]
 name = "rlibtorrent"
 
 [dependencies]
-rlibtorrent-sys = { package = "frostwire-rlibtorrent-sys", path = "../rlibtorrent-sys", version = "0.2.1" }
+rlibtorrent-sys = { package = "frostwire-rlibtorrent-sys", path = "../rlibtorrent-sys", version = "0.3.0" }
 
 [features]
 # WebTorrent support (WebRTC data channels); see docs/BUILD.md.
