@@ -6,18 +6,21 @@ import subprocess
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-GENERATED = [
+# What the generators write outside the crate's sources.
+TABLES = [
     "rlibtorrent-sys/src/ffi.rs",
     "rlibtorrent-sys/native/rlt_alert_names.inc",
     "rlibtorrent-sys/native/rlt_alert_fields.inc",
     "docs/alert-fields.tsv",
-    "rlibtorrent/src/alert/type_ids.rs",
-    "rlibtorrent/src/settings/names.rs",
-    "rlibtorrent/src/stats.rs",
-    "rlibtorrent/src/torrent_status.rs",
-    "rlibtorrent/src/torrent_handle.rs",
-    "rlibtorrent/src/alert/mod.rs",
 ]
+
+
+def generated_files():
+    """The tables, and every source of the crate: tools/lt_rust_docs.py writes libtorrent's docs into any of them."""
+    files = list(TABLES)
+    for folder, _, names in os.walk(os.path.join(ROOT, "rlibtorrent", "src")):
+        files += [os.path.relpath(os.path.join(folder, n), ROOT).replace(os.sep, "/") for n in names if n.endswith(".rs")]
+    return sorted(files)
 
 
 def read(path):
@@ -26,10 +29,10 @@ def read(path):
 
 
 def main():
-    before = {p: read(p) for p in GENERATED}
+    before = {p: read(p) for p in generated_files()}
     subprocess.run(["make", "--no-print-directory", "generate"], cwd=ROOT, check=True, stdout=subprocess.DEVNULL)
     stale = False
-    for p in GENERATED:
+    for p in before:
         after = read(p)
         if after != before[p]:
             stale = True

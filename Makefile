@@ -53,6 +53,7 @@ lt-docs: ## Refresh docs/lt-docs.json (libtorrent's doc comments as Markdown) wi
 	python3 $(JLIBTORRENT)/tools/lt_docs.py export --libtorrent vendor/libtorrent --out docs/lt-docs.json
 
 generate-check: ## Fail when a generated file differs from what the generators write now
+	python3 -m unittest discover -s tools/tests
 	python3 tools/check_generated.py
 
 vendor-subset: ## Refresh rlibtorrent-sys/libtorrent (the sources shipped to crates.io) from the submodule; commit the result
