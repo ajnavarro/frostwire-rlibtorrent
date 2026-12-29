@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+* Asking for file progress, file priorities or the download queue of a large torrent no longer stalls other alerts.
+
 ## 0.3.0 (2026-12-29), 38 libtorrent security fixes and safer arguments
 
 * libtorrent `a6e765b6d` (RC_2_1 head of 2026-12-29), from `5a3b1433d`: 161 commits with 38 numbered security fixes

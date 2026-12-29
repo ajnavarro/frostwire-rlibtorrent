@@ -36,6 +36,7 @@ use crate::torrent_handle::TorrentHandle;
 use crate::torrent_info::TorrentInfo;
 use crate::torrent_status::{TorrentState, TorrentStatus};
 use rlibtorrent_sys as sys;
+use std::collections::HashMap;
 
 /// The `i2p_socket` bit of [`PeerInfo::flags`].
 const PEER_FLAG_I2P_SOCKET: u32 = 1 << 16;
@@ -1126,6 +1127,8 @@ pub(crate) unsafe fn decode(a: &sys::rlt_alert) -> Alert {
     };
     // SAFETY: as above.
     let torrent = unsafe { TorrentHandle::from_borrowed(a.torrent) };
+    // SAFETY: fields/n_fields describe an array of the batch, valid for this call.
+    let fields = unsafe { decode_fields(a) };
     let kind = match what.as_str() {
         "add_torrent" => AlertKind::AddTorrent {
             // SAFETY: params is null or a live atp of the batch; it is cloned.
@@ -1274,13 +1277,10 @@ pub(crate) unsafe fn decode(a: &sys::rlt_alert) -> Alert {
         }
         "external_ip" => AlertKind::ExternalIp { address: s0 },
         "dht_immutable_item" | "dht_mutable_item" | "dht_direct_response" => {
-            // SAFETY: fields/n_fields describe an array of the batch.
-            let fields = unsafe { decode_fields(a) };
-            item_alert(&what, &fields)
+            item_alert(&what, &field_index(&fields))
         }
         "dht_put" => {
-            // SAFETY: fields/n_fields describe an array of the batch.
-            let fields = unsafe { decode_fields(a) };
+            let fields = field_index(&fields);
             AlertKind::DhtPut {
                 target: field_s(&fields, "target"),
                 public_key: field_s(&fields, "public_key"),
@@ -1290,25 +1290,13 @@ pub(crate) unsafe fn decode(a: &sys::rlt_alert) -> Alert {
                 num_success: field_i(&fields, "num_success") as i32,
             }
         }
-        "piece_info" => {
-            // SAFETY: fields/n_fields describe an array of the batch.
-            let fields = unsafe { decode_fields(a) };
-            piece_info(&fields)
-        }
+        "piece_info" => piece_info(&field_index(&fields)),
         "dht_get_peers_reply"
         | "dht_live_nodes"
         | "dht_sample_infohashes"
         | "file_progress"
-        | "file_priorities" => {
-            // SAFETY: fields/n_fields describe an array of the batch.
-            let fields = unsafe { decode_fields(a) };
-            list_alert(&what, &fields)
-        }
-        "dht_stats" => {
-            // SAFETY: fields/n_fields describe an array of the batch.
-            let fields = unsafe { decode_fields(a) };
-            dht_stats(&fields)
-        }
+        | "file_priorities" => list_alert(&what, &field_index(&fields)),
+        "dht_stats" => dht_stats(&field_index(&fields)),
         "piece_availability" => {
             // SAFETY: bytes/bytes_len describe a buffer of the batch holding native-endian i32 counts.
             let b = unsafe { borrow_bytes(a.bytes, a.bytes_len) };
@@ -1343,8 +1331,7 @@ pub(crate) unsafe fn decode(a: &sys::rlt_alert) -> Alert {
         message,
         torrent,
         kind,
-        // SAFETY: fields/n_fields describe an array of the batch; names and strings are valid for the call.
-        fields: unsafe { decode_fields(a) },
+        fields,
     }
 }
 
@@ -1381,32 +1368,24 @@ unsafe fn clone_params(p: *const sys::rlt_atp) -> AddTorrentParams {
     AddTorrentParams::from_raw(unsafe { sys::rlt_atp_clone(p) }).unwrap_or_default()
 }
 
-fn dht_stats(fields: &[AlertField]) -> AlertKind {
-    let int = |name: &str| {
-        fields
-            .iter()
-            .find(|f| f.name == name)
-            .and_then(|f| match f.value {
-                FieldValue::Int(v) => Some(v),
-                FieldValue::Str(_) => None,
-            })
-    };
-    let text = |name: &str| {
-        fields
-            .iter()
-            .find(|f| f.name == name)
-            .and_then(|f| match &f.value {
-                FieldValue::Str(v) => Some(v.clone()),
-                FieldValue::Int(_) => None,
-            })
-            .unwrap_or_default()
-    };
-    let n = |name: &str| i32::try_from(int(name).unwrap_or(0)).unwrap_or(0);
-    let lookups = (0..int("active_requests_count").unwrap_or(0))
+type FieldIndex<'a> = HashMap<&'a str, &'a FieldValue>;
+
+fn field_index(fields: &[AlertField]) -> FieldIndex<'_> {
+    let mut index = HashMap::with_capacity(fields.len());
+    for field in fields {
+        // Match Alert::field_int and field_str: the first occurrence wins.
+        index.entry(field.name.as_str()).or_insert(&field.value);
+    }
+    index
+}
+
+fn dht_stats(fields: &FieldIndex<'_>) -> AlertKind {
+    let n = |name: &str| i32::try_from(field_i(fields, name)).unwrap_or(0);
+    let lookups = (0..field_i(fields, "active_requests_count"))
         .map(|i| {
             let k = |f: &str| format!("active_request.{i}.{f}");
             DhtLookup {
-                kind: text(&k("type")),
+                kind: field_s(fields, &k("type")),
                 outstanding_requests: n(&k("outstanding_requests")),
                 timeouts: n(&k("timeouts")),
                 responses: n(&k("responses")),
@@ -1414,11 +1393,11 @@ fn dht_stats(fields: &[AlertField]) -> AlertKind {
                 nodes_left: n(&k("nodes_left")),
                 last_sent: n(&k("last_sent")),
                 first_timeout: n(&k("first_timeout")),
-                target: text(&k("target")),
+                target: field_s(fields, &k("target")),
             }
         })
         .collect();
-    let buckets = (0..int("routing_table_count").unwrap_or(0))
+    let buckets = (0..field_i(fields, "routing_table_count"))
         .map(|i| {
             let k = |f: &str| format!("routing_table.{i}.{f}");
             DhtRoutingBucket {
@@ -1431,38 +1410,26 @@ fn dht_stats(fields: &[AlertField]) -> AlertKind {
     AlertKind::DhtStats { lookups, buckets }
 }
 
-fn field_i(fields: &[AlertField], name: &str) -> i64 {
-    fields
-        .iter()
-        .find(|f| f.name == name)
-        .and_then(|f| match f.value {
-            FieldValue::Int(v) => Some(v),
-            FieldValue::Str(_) => None,
-        })
-        .unwrap_or(0)
+fn field_i(fields: &FieldIndex<'_>, name: &str) -> i64 {
+    match fields.get(name) {
+        Some(FieldValue::Int(v)) => *v,
+        _ => 0,
+    }
 }
 
 /// A byte string that the shim passes as hex.
-fn field_bytes(fields: &[AlertField], name: &str) -> Vec<u8> {
-    field_s(fields, name)
-        .as_bytes()
-        .chunks_exact(2)
-        .filter_map(|pair| u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok())
-        .collect()
+fn field_bytes(fields: &FieldIndex<'_>, name: &str) -> Vec<u8> {
+    unhex(&field_s(fields, name)).unwrap_or_default()
 }
 
-fn field_s(fields: &[AlertField], name: &str) -> String {
-    fields
-        .iter()
-        .find(|f| f.name == name)
-        .and_then(|f| match &f.value {
-            FieldValue::Str(v) => Some(v.clone()),
-            FieldValue::Int(_) => None,
-        })
-        .unwrap_or_default()
+fn field_s(fields: &FieldIndex<'_>, name: &str) -> String {
+    match fields.get(name) {
+        Some(FieldValue::Str(v)) => v.clone(),
+        _ => String::new(),
+    }
 }
 
-fn dht_nodes(fields: &[AlertField]) -> Vec<DhtNode> {
+fn dht_nodes(fields: &FieldIndex<'_>) -> Vec<DhtNode> {
     (0..field_i(fields, "nodes_count"))
         .map(|i| DhtNode {
             id: field_s(fields, &format!("nodes.{i}.id")),
@@ -1473,7 +1440,7 @@ fn dht_nodes(fields: &[AlertField]) -> Vec<DhtNode> {
 }
 
 /// Alerts whose vector members the shim flattens into indexed fields.
-fn list_alert(what: &str, fields: &[AlertField]) -> AlertKind {
+fn list_alert(what: &str, fields: &FieldIndex<'_>) -> AlertKind {
     match what {
         "dht_get_peers_reply" => AlertKind::DhtGetPeersReply {
             peers: (0..field_i(fields, "peers_count"))
@@ -1507,7 +1474,7 @@ fn list_alert(what: &str, fields: &[AlertField]) -> AlertKind {
     }
 }
 
-fn piece_info(fields: &[AlertField]) -> AlertKind {
+fn piece_info(fields: &FieldIndex<'_>) -> AlertKind {
     let blocks: Vec<BlockInfo> = (0..field_i(fields, "blocks_count"))
         .map(|i| BlockInfo {
             peer: field_s(fields, &format!("blocks.{i}.peer_ip")),
@@ -1554,17 +1521,17 @@ fn unhex(s: &str) -> Option<Vec<u8>> {
         .collect()
 }
 
-fn entry_field(fields: &[AlertField], name: &str) -> Option<Entry> {
+fn entry_field(fields: &FieldIndex<'_>, name: &str) -> Option<Entry> {
     // An entry the shim marked as not defined is the "nothing found" answer of a DHT get, not an empty string.
     let defined = format!("{name}_defined");
-    if fields.iter().any(|f| f.name == defined) && field_i(fields, &defined) == 0 {
+    if fields.contains_key(defined.as_str()) && field_i(fields, &defined) == 0 {
         return None;
     }
     unhex(&field_s(fields, name)).and_then(|b| Entry::decode(&b).ok())
 }
 
 /// DHT alerts that carry a bencoded value (passed through the shim as hex).
-fn item_alert(what: &str, fields: &[AlertField]) -> AlertKind {
+fn item_alert(what: &str, fields: &FieldIndex<'_>) -> AlertKind {
     match what {
         "dht_immutable_item" => AlertKind::DhtImmutableItem {
             target: field_s(fields, "target"),
@@ -1600,6 +1567,103 @@ mod tests {
         a.what = what.as_ptr();
         a.message = what.as_ptr();
         a
+    }
+
+    fn decode_ints(
+        what: &std::ffi::CStr,
+        values: Vec<(String, i64)>,
+    ) -> (Alert, std::time::Duration) {
+        let names: Vec<_> = values
+            .iter()
+            .map(|(name, _)| std::ffi::CString::new(name.as_str()).unwrap())
+            .collect();
+        let fields: Vec<_> = names
+            .iter()
+            .zip(values)
+            .map(|(name, (_, i))| sys::rlt_field {
+                name: name.as_ptr(),
+                kind: 0,
+                i,
+                s: std::ptr::null(),
+            })
+            .collect();
+        let mut raw = blank_alert(what);
+        raw.fields = fields.as_ptr();
+        raw.n_fields = fields.len();
+        let start = std::time::Instant::now();
+        // SAFETY: fields and their C string names outlive the call.
+        let alert = unsafe { decode(&raw) };
+        (alert, start.elapsed())
+    }
+
+    /// Looking up every file must not rescan all preceding fields.
+    #[test]
+    fn large_file_progress_decodes_under_five_seconds() {
+        let mut fields = vec![("files_count".into(), 100_000)];
+        fields.extend((0..100_000).map(|i| (format!("files.{i}"), i + 1)));
+        let (alert, elapsed) = decode_ints(c"file_progress", fields);
+        let AlertKind::FileProgress { files } = alert.kind else {
+            panic!("expected file progress")
+        };
+        assert_eq!(files.len(), 100_000);
+        assert_eq!(
+            [files[0], files[50_000], files[99_999]],
+            [1, 50_001, 100_000]
+        );
+        assert!(
+            elapsed < std::time::Duration::from_secs(5),
+            "decoding 100,000 files took {elapsed:?}, expected under 5 seconds"
+        );
+    }
+
+    /// Stats keep the first value and default missing or oversized counts to zero.
+    #[test]
+    fn dht_stats_preserves_field_defaults() {
+        let (alert, _) = decode_ints(
+            c"dht_stats",
+            vec![
+                ("routing_table_count".into(), 1),
+                ("routing_table.0.num_nodes".into(), 7),
+                ("routing_table.0.num_nodes".into(), 9),
+                ("routing_table.0.num_replacements".into(), i64::MAX),
+            ],
+        );
+        let AlertKind::DhtStats { buckets, .. } = alert.kind else {
+            panic!("expected DHT stats")
+        };
+        assert_eq!(buckets[0].num_nodes, 7);
+        assert_eq!(buckets[0].num_replacements, 0);
+        assert_eq!(buckets[0].last_active, 0);
+    }
+
+    /// The flat block list is split in order at each piece's own boundary.
+    #[test]
+    fn piece_info_groups_blocks_by_piece() {
+        let sizes = [512, 1024, 257];
+        let total = sizes.iter().sum();
+        let mut fields = vec![
+            ("pieces_count".into(), sizes.len() as i64),
+            ("blocks_count".into(), total),
+        ];
+        for (i, size) in sizes.iter().enumerate() {
+            fields.push((format!("pieces.{i}.piece_index"), i as i64 + 7));
+            fields.push((format!("pieces.{i}.blocks_in_piece"), *size));
+        }
+        fields.extend((0..total).map(|i| (format!("blocks.{i}.bytes_progress"), i + 1)));
+        let (alert, _) = decode_ints(c"piece_info", fields);
+        let AlertKind::PieceInfo { pieces } = alert.kind else {
+            panic!("expected piece info")
+        };
+        assert_eq!(pieces.len(), sizes.len());
+        let mut next = 1;
+        for (i, piece) in pieces.iter().enumerate() {
+            assert_eq!(piece.piece_index, i as i32 + 7);
+            assert_eq!(piece.blocks.len(), sizes[i] as usize);
+            for block in &piece.blocks {
+                assert_eq!(block.bytes_progress, next);
+                next += 1;
+            }
+        }
     }
 
     /// A conflict alert hands over the metadata and the conflicting torrent without touching either

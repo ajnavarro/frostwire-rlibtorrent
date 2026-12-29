@@ -4,7 +4,8 @@
 
 use criterion::{criterion_group, criterion_main, Criterion};
 use rlibtorrent::{
-    settings, AddTorrentParams, AlertCategory, CreateTorrent, Entry, Session, SettingsPack,
+    settings, AddTorrentParams, AlertCategory, AlertKind, CreateTorrent, Entry, Session,
+    SettingsPack,
 };
 use std::time::Duration;
 
@@ -70,6 +71,43 @@ fn benches(c: &mut Criterion) {
         .encode();
     c.bench_function("entry_decode_torrent_like", |b| {
         b.iter(|| Entry::decode(&torrent).unwrap())
+    });
+    // One piece spanning many files, without creating thousands of files on disk.
+    const FILES: usize = 4096;
+    let files = (0..FILES)
+        .map(|i| {
+            Entry::dict()
+                .with("length", Entry::Int(1))
+                .with("path", Entry::List(vec![Entry::string(&format!("f{i}"))]))
+        })
+        .collect();
+    let info = Entry::dict()
+        .with("name", Entry::string("many"))
+        .with("piece length", Entry::Int(16384))
+        .with("pieces", Entry::Bytes(vec![0; 20]))
+        .with("files", Entry::List(files));
+    let mut params =
+        AddTorrentParams::from_bytes(&Entry::dict().with("info", info).encode()).unwrap();
+    params.set_save_path(dir.to_str().unwrap()).unwrap();
+    let many = session.add_torrent(&params).unwrap();
+    c.bench_function("file_progress_4096", |b| {
+        b.iter(|| {
+            many.post_file_progress(false).unwrap();
+            let start = std::time::Instant::now();
+            loop {
+                assert!(
+                    start.elapsed() < Duration::from_secs(30),
+                    "missing file progress"
+                );
+                session.wait_for_alert(Duration::from_secs(1));
+                for alert in session.pop_alerts() {
+                    if let AlertKind::FileProgress { files } = alert.kind {
+                        assert_eq!(files.len(), FILES);
+                        return files;
+                    }
+                }
+            }
+        })
     });
     drop((session, handle));
     let _ = std::fs::remove_dir_all(dir);
