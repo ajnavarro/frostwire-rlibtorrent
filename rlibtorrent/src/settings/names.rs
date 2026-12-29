@@ -213,7 +213,7 @@ pub mod bools {
     /// libtorrent setting `allow_i2p_mixed`.
     ///
     /// <!-- libtorrent:bool_types::allow_i2p_mixed -->
-    /// if this is true, i2p torrents (see torrent_flags::i2p_torrent) are allowed to also get peers from other sources than i2p trackers, and connect to regular IPs, not providing any anonymization. This may be useful if the user is not interested in the anonymization of i2p, but still wants to be able to connect to i2p peers.
+    /// if this is true, i2p torrents (see torrent_flags::i2p_torrent) are allowed to also get peers from other sources than i2p trackers, and connect to regular IPs, not providing any anonymization. This may be useful if the user is not interested in the anonymization of i2p, but still wants to be able to connect to i2p peers. Since all torrents in a session share one i2p destination, this also removes the anonymity of i2p-only torrents in the same session, see torrent_flags::allow_i2p_peers.
     ///
     /// This setting only applies to torrents that have neither the torrent_flags::allow_i2p_peers nor the torrent_flags::allow_clearnet_peers flag set. Prefer setting those flags to control which peers each torrent may use. Disabling this setting does not disconnect clearnet peers that are already connected.
     pub const ALLOW_I2P_MIXED: &str = "allow_i2p_mixed";
@@ -863,14 +863,14 @@ pub mod ints {
     /// <!-- libtorrent:int_types::recv_socket_buffer_size -->
     /// specifies the buffer sizes set on peer sockets. 0 means the OS default (i.e. don't change the buffer sizes). The socket buffer sizes are changed using setsockopt() with SOL_SOCKET/SO_RCVBUF and SO_SNDBUFFER.
     ///
-    /// Note that uTP peers share a single UDP socket buffer for each of the `listen_interfaces`, along with DHT and UDP tracker traffic. If the buffer size is too small for the combined traffic through the socket, packets may be dropped.
+    /// Note that uTP peers share a single UDP socket buffer for each of the `listen_interfaces`, along with DHT and UDP tracker traffic. If the buffer size is too small for the combined traffic through the socket, packets may be dropped. The UDP socket's receive buffer is never set lower than 1.5 MiB (subject to OS limits). The receive window advertised to uTP peers is capped based on the UDP socket's actual receive buffer size.
     pub const RECV_SOCKET_BUFFER_SIZE: &str = "recv_socket_buffer_size";
     /// libtorrent setting `send_socket_buffer_size`.
     ///
     /// <!-- libtorrent:int_types::send_socket_buffer_size -->
     /// specifies the buffer sizes set on peer sockets. 0 means the OS default (i.e. don't change the buffer sizes). The socket buffer sizes are changed using setsockopt() with SOL_SOCKET/SO_RCVBUF and SO_SNDBUFFER.
     ///
-    /// Note that uTP peers share a single UDP socket buffer for each of the `listen_interfaces`, along with DHT and UDP tracker traffic. If the buffer size is too small for the combined traffic through the socket, packets may be dropped.
+    /// Note that uTP peers share a single UDP socket buffer for each of the `listen_interfaces`, along with DHT and UDP tracker traffic. If the buffer size is too small for the combined traffic through the socket, packets may be dropped. The UDP socket's receive buffer is never set lower than 1.5 MiB (subject to OS limits). The receive window advertised to uTP peers is capped based on the UDP socket's actual receive buffer size.
     pub const SEND_SOCKET_BUFFER_SIZE: &str = "send_socket_buffer_size";
     /// libtorrent setting `max_peer_recv_buffer_size`.
     ///

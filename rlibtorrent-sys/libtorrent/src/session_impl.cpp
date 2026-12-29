@@ -147,7 +147,114 @@ namespace {
 #ifdef TORRENT_WINDOWS
 #include <wincrypt.h>
 #endif
+#ifdef __APPLE__
+#include <TargetConditionals.h>
+#if TARGET_OS_OSX
+#include <Security/SecTrustSettings.h>
+#include <Security/SecCertificate.h>
+#include <Security/SecPolicy.h>
+#include <openssl/err.h>
+#include <openssl/evp.h>
+#include <openssl/x509v3.h>
+#endif
+#endif
 #endif // TORRENT_USE_OPENSSL
+
+#if defined TORRENT_USE_OPENSSL && defined __APPLE__ && TARGET_OS_OSX
+namespace {
+
+enum class trust_result
+{
+	trusted,
+	denied,
+	unspecified
+};
+
+// evaluate a certificate's admin/user trust settings for the SSL policy,
+// modeling certificate-transparency-go's x509/root_cgo_darwin.go
+trust_result ssl_trust_result(SecCertificateRef cert)
+{
+	CFArrayRef settings = nullptr;
+	// user trust settings overrule admin trust settings
+	if (SecTrustSettingsCopyTrustSettings(cert, kSecTrustSettingsDomainUser, &settings)
+			!= errSecSuccess
+		|| settings == nullptr)
+	{
+		if (settings != nullptr)
+			CFRelease(settings);
+		settings = nullptr;
+		if (SecTrustSettingsCopyTrustSettings(cert, kSecTrustSettingsDomainAdmin, &settings)
+				!= errSecSuccess
+			|| settings == nullptr)
+		{
+			if (settings != nullptr)
+				CFRelease(settings);
+			return trust_result::unspecified;
+		}
+	}
+	auto const release_settings = libtorrent::aux::scope_end([&] { CFRelease(settings); });
+
+	// an empty settings array means "always trust this certificate"
+	if (CFArrayGetCount(settings) == 0)
+		return trust_result::trusted;
+
+	trust_result result = trust_result::unspecified;
+	CFIndex const num_settings = CFArrayGetCount(settings);
+	for (CFIndex i = 0; i < num_settings; ++i)
+	{
+		CFTypeRef const entry = CFArrayGetValueAtIndex(settings, i);
+		if (entry == nullptr || CFGetTypeID(entry) != CFDictionaryGetTypeID())
+			continue;
+		auto const dict = static_cast<CFDictionaryRef>(entry);
+		// skip settings constrained to a non-SSL policy
+		CFTypeRef policy_value = nullptr;
+		if (CFDictionaryGetValueIfPresent(dict, kSecTrustSettingsPolicy, &policy_value)
+			&& policy_value != nullptr)
+		{
+			if (CFGetTypeID(policy_value) != SecPolicyGetTypeID())
+				continue;
+			auto const policy = static_cast<SecPolicyRef>(const_cast<void*>(policy_value));
+			CFDictionaryRef const props = SecPolicyCopyProperties(policy);
+			auto const release_props = libtorrent::aux::scope_end([&] {
+				if (props != nullptr)
+					CFRelease(props);
+			});
+			CFTypeRef const oid =
+				props != nullptr ? CFDictionaryGetValue(props, kSecPolicyOid) : nullptr;
+			if (oid == nullptr || !CFEqual(oid, kSecPolicyAppleSSL))
+				continue;
+		}
+		// skip settings restricted to a hostname
+		if (CFDictionaryContainsKey(dict, kSecTrustSettingsPolicyString))
+			continue;
+
+		// a missing result key defaults to TrustRoot; a malformed entry
+		// is skipped rather than trusted
+		int value = kSecTrustSettingsResultTrustRoot;
+		CFTypeRef const value_ref = CFDictionaryGetValue(dict, kSecTrustSettingsResult);
+		if (value_ref != nullptr)
+		{
+			if (CFGetTypeID(value_ref) != CFNumberGetTypeID()
+				|| !CFNumberGetValue(static_cast<CFNumberRef>(value_ref), kCFNumberIntType, &value))
+				continue;
+		}
+		if (value == kSecTrustSettingsResultTrustRoot
+			|| value == kSecTrustSettingsResultTrustAsRoot)
+		{
+			result = trust_result::trusted;
+			break;
+		}
+		if (value == kSecTrustSettingsResultDeny)
+		{
+			result = trust_result::denied;
+			break;
+		}
+		// Unspecified or Invalid: keep looking
+	}
+	return result;
+}
+}
+#endif // TORRENT_USE_OPENSSL && __APPLE__ && TARGET_OS_OSX
 
 #ifdef TORRENT_WINDOWS
 // for ERROR_SEM_TIMEOUT
@@ -337,6 +444,15 @@ void apply_deprecated_dht_settings(settings_pack& sett, bdecode_node const& s)
 			ep.netmask = iface->netmask;
 			ep.device = iface->name;
 		}
+	}
+
+	// defined out of line so the counter is unique across shared library
+	// boundaries. non-atomic is fine: listen_socket_t is only ever
+	// constructed on the network thread.
+	std::uint32_t listen_socket_t::next_id()
+	{
+		static std::uint32_t next = 0;
+		return ++next;
 	}
 
 	bool listen_socket_t::can_route(address const& addr) const
@@ -587,6 +703,8 @@ bool ssl_server_name_callback(ssl::stream_handle_type stream_handle, std::string
 			session_log("SSL set_options failed: %s", ec.message().c_str());
 		ec.clear();
 #endif
+		// on macOS, these paths may re-add roots that were distrusted in the
+		// system trust settings. Kept for SSL_CERT_FILE/SSL_CERT_DIR support
 		m_ssl_ctx->set_default_verify_paths(ec);
 #ifndef TORRENT_DISABLE_LOGGING
 		if (ec) session_log("SSL set_default verify_paths failed: %s", ec.message().c_str());
@@ -621,16 +739,115 @@ bool ssl_server_name_callback(ssl::stream_handle_type stream_handle, std::string
 		SSL_CTX_set_cert_store(ssl_ctx, store);
 #endif
 #ifdef __APPLE__
-		m_ssl_ctx->load_verify_file("/etc/ssl/cert.pem", ec);
+		bool load_cert_bundle = true;
+#if defined TORRENT_USE_OPENSSL && TARGET_OS_OSX
+		// load certificates from the macOS system trust settings, mirroring
+		// the Windows system certificate store loading above. /etc/ssl/cert.pem
+		// is a static subset of the system roots and may lack recently added CAs
+		{
+			X509_STORE* const store = SSL_CTX_get_cert_store(m_ssl_ctx->native_handle());
+			int num_added = 0;
+			for (auto const domain : {kSecTrustSettingsDomainSystem,
+					 kSecTrustSettingsDomainAdmin,
+					 kSecTrustSettingsDomainUser})
+			{
+				CFArrayRef certs = nullptr;
+				// this is best effort
+				if (SecTrustSettingsCopyCertificates(domain, &certs) != errSecSuccess
+					|| certs == nullptr)
+					continue;
+				auto const release_certs = aux::scope_end([&] { CFRelease(certs); });
+				CFIndex const num_certs = CFArrayGetCount(certs);
+				// /etc/ssl/cert.pem is a stale copy of the system roots, and would
+				// re-add ones distrusted in the admin or user trust settings
+				if (domain == kSecTrustSettingsDomainSystem && num_certs > 0)
+					load_cert_bundle = false;
+				for (CFIndex i = 0; i < num_certs; ++i)
+				{
+					auto const cert = static_cast<SecCertificateRef>(
+						const_cast<void*>(CFArrayGetValueAtIndex(certs, i)));
+					if (cert == nullptr)
+						continue;
+
+					// system anchors are trusted unless overruled by admin/user
+					// settings; other domains require a positive trust decision
+					trust_result const trust = ssl_trust_result(cert);
+					bool const trusted = domain == kSecTrustSettingsDomainSystem
+						? trust != trust_result::denied
+						: trust == trust_result::trusted;
+					if (!trusted)
+						continue;
+
+					CFDataRef const der = SecCertificateCopyData(cert);
+					if (der == nullptr)
+						continue;
+					auto const release_der = aux::scope_end([&] { CFRelease(der); });
+					unsigned char const* cert_ptr = CFDataGetBytePtr(der);
+					std::unique_ptr<X509, decltype(&X509_free)> const x509(
+						d2i_X509(nullptr, &cert_ptr, static_cast<long>(CFDataGetLength(der))),
+						&X509_free);
+					// this is best effort
+					if (!x509)
+						continue;
+					// OpenSSL only accepts self-signed certificates as roots, since we
+					// don't set X509_V_FLAG_PARTIAL_CHAIN
+					if (!(X509_get_extension_flags(x509.get()) & EXFLAG_SS))
+						continue;
+					if (X509_STORE_add_cert(store, x509.get()) != 1)
+						continue;
+					++num_added;
 #ifndef TORRENT_DISABLE_LOGGING
-		if (ec) session_log("SSL load_verify_file failed: %s", ec.message().c_str());
+					// to verify, compare against the (SHA-1) trustList keys of
+					// `security trust-settings-export -s|-d <file>` for the system
+					// and admin domains, or with neither flag for the user domain
+					if (!should_log())
+						continue;
+					std::array<unsigned char, EVP_MAX_MD_SIZE> md{};
+					unsigned int md_len = 0;
+					std::array<char, 256> subject{};
+					if (X509_digest(x509.get(), EVP_sha1(), md.data(), &md_len) != 1
+						|| X509_NAME_oneline(X509_get_subject_name(x509.get()),
+							   subject.data(),
+							   int(subject.size()))
+							== nullptr)
+						continue;
+					char const* const domain_name = domain == kSecTrustSettingsDomainSystem
+						? "system"
+						: domain == kSecTrustSettingsDomainAdmin ? "admin"
+																 : "user";
+					session_log("SSL trust anchor [%s] %s %s",
+						domain_name,
+						aux::to_hex({reinterpret_cast<char const*>(md.data()), int(md_len)})
+							.c_str(),
+						subject.data());
 #endif
-		ec.clear();
-		m_ssl_ctx->add_verify_path("/etc/ssl/certs", ec);
+				}
+			}
+			// the same certificate may appear in more than one domain; don't
+			// leave stale errors in the OpenSSL error queue
+			ERR_clear_error();
 #ifndef TORRENT_DISABLE_LOGGING
-		if (ec) session_log("SSL add_verify_path failed: %s", ec.message().c_str());
+			session_log("SSL loaded %d certificates from system trust settings", num_added);
+#else
+			TORRENT_UNUSED(num_added);
 #endif
-		ec.clear();
+		}
+#endif // TORRENT_USE_OPENSSL && TARGET_OS_OSX
+		if (load_cert_bundle)
+		{
+			m_ssl_ctx->load_verify_file("/etc/ssl/cert.pem", ec);
+#ifndef TORRENT_DISABLE_LOGGING
+			if (ec)
+				session_log("SSL load_verify_file failed: %s", ec.message().c_str());
+#endif
+			ec.clear();
+			m_ssl_ctx->add_verify_path("/etc/ssl/certs", ec);
+#ifndef TORRENT_DISABLE_LOGGING
+			if (ec)
+				session_log("SSL add_verify_path failed: %s", ec.message().c_str());
+#endif
+			ec.clear();
+		}
 #endif // __APPLE__
 #ifdef __linux__
 		// Debian, Ubuntu, Alpine, openSUSE
@@ -1075,7 +1292,9 @@ bool ssl_server_name_callback(ssl::stream_handle_type stream_handle, std::string
 #endif
 
 #if TORRENT_USE_I2P
-		if (m_i2p_listen_socket && m_i2p_listen_socket->is_open())
+		// a socket that's still resolving the SAM hostname is not open yet,
+		// but close() is what cancels the resolve
+		if (m_i2p_listen_socket)
 		{
 			m_i2p_listen_socket->close(ec);
 			TORRENT_ASSERT(!ec);
@@ -1635,6 +1854,61 @@ namespace {
 		}
 	}
 
+	namespace {
+
+	// all uTP streams share one UDP socket (along with DHT and UDP trackers)
+	// so the OS default receive buffer is easily overrun by a single fast
+	// peer. Below roughly this size, the window cap derived from it would
+	// drop below the 1 MiB uTP streams otherwise advertise.
+	constexpr int min_udp_recv_buffer_size = 1536 * 1024;
+
+	void set_udp_socket_buffer_size(
+		listen_socket_t& ls, aux::session_settings const& sett, error_code& ec)
+	{
+		auto& sock = ls.udp_sock->sock;
+		set_socket_buffer_size(sock, sett, ec);
+
+		error_code ignore;
+		udp::socket::receive_buffer_size current;
+		// recv_socket_buffer_size is sized for a single TCP peer, so for the
+		// shared UDP socket it may only raise the buffer. Best effort, Linux
+		// silently caps this at net.core.rmem_max
+		sock.get_option(current, ignore);
+		if (!ignore && current.value() < min_udp_recv_buffer_size)
+			sock.set_option(udp::socket::receive_buffer_size(min_udp_recv_buffer_size), ignore);
+
+		ignore.clear();
+		sock.get_option(current, ignore);
+		if (ignore || current.value() <= 0)
+		{
+			ls.max_utp_receive_window = std::numeric_limits<int>::max();
+			return;
+		}
+
+		// leave some headroom for DHT and tracker traffic. Linux reports twice
+		// the requested size. With stock limits this yields 212992 bytes, which
+		// has been measured not to cause drops even with the network thread
+		// sharing a core with the sender.
+#if defined __linux__
+		ls.max_utp_receive_window = current.value() / 2;
+#else
+		ls.max_utp_receive_window = current.value() / 4 * 3;
+#endif
+	}
+
+	bool port_unavailable(error_code const& ec)
+	{
+		return ec == error_code(error::address_in_use)
+#ifdef TORRENT_WINDOWS
+			// Windows reports WSAEACCES rather than WSAEADDRINUSE for ports in
+			// an excluded port range and for conflicts with sockets bound with
+			// SO_EXCLUSIVEADDRUSE
+			|| ec == error_code(error::access_denied)
+#endif
+			;
+	}
+	} // anonymous namespace
+
 	std::shared_ptr<listen_socket_t> session_impl::setup_listener(
 		listen_endpoint_t const& lep, error_code& ec)
 	{
@@ -1766,7 +2040,7 @@ retry:
 			ret->sock->bind(bind_ep, ec);
 			last_op = operation_t::sock_bind;
 
-			while (ec == error_code(error::address_in_use) && retries > 0)
+			while (port_unavailable(ec) && retries > 0)
 			{
 				TORRENT_ASSERT_VAL(ec, ec);
 #ifndef TORRENT_DISABLE_LOGGING
@@ -1786,7 +2060,7 @@ retry:
 				ret->sock->bind(bind_ep, ec);
 			}
 
-			if (ec == error_code(error::address_in_use)
+			if (port_unavailable(ec)
 				&& m_settings.get_bool(settings_pack::listen_system_port_fallback)
 				&& bind_ep.port() != 0)
 			{
@@ -1909,7 +2183,7 @@ retry:
 #endif
 			ret->udp_sock->sock.bind(udp_bind_ep, ec);
 
-			while (ec == error_code(error::address_in_use) && retries > 0)
+			while (port_unavailable(ec) && retries > 0)
 			{
 				TORRENT_ASSERT_VAL(ec, ec);
 #ifndef TORRENT_DISABLE_LOGGING
@@ -1929,7 +2203,7 @@ retry:
 				ret->udp_sock->sock.bind(udp_bind_ep, ec);
 			}
 
-			if (ec == error_code(error::address_in_use)
+			if (port_unavailable(ec)
 				&& m_settings.get_bool(settings_pack::listen_system_port_fallback)
 				&& udp_bind_ep.port() != 0)
 			{
@@ -1984,7 +2258,7 @@ retry:
 		ret->device = lep.device;
 
 		error_code err;
-		set_socket_buffer_size(ret->udp_sock->sock, m_settings, err);
+		set_udp_socket_buffer_size(*ret, m_settings, err);
 		if (err)
 		{
 			if (m_alerts.should_post<udp_error_alert>())
@@ -2452,6 +2726,13 @@ retry:
 			m_i2p_conn.close(ec);
 			return;
 		}
+		open_i2p_bridge();
+#endif
+	}
+
+#if TORRENT_USE_I2P
+	void session_impl::open_i2p_bridge()
+	{
 		TORRENT_ASSERT(!m_abort);
 		i2p_session_options session_options{
 			m_settings.get_int(settings_pack::i2p_inbound_quantity)
@@ -2461,12 +2742,12 @@ retry:
 			, m_settings.get_int(settings_pack::i2p_inbound_length_variance)
 			, m_settings.get_int(settings_pack::i2p_outbound_length_variance)
 		};
-		m_i2p_conn.open(m_settings.get_str(settings_pack::i2p_hostname)
-			, m_settings.get_int(settings_pack::i2p_port)
-			, session_options
-			, std::bind(&session_impl::on_i2p_open, this, _1));
-#endif
+		m_i2p_conn.open(m_settings.get_str(settings_pack::i2p_hostname),
+			m_settings.get_int(settings_pack::i2p_port),
+			session_options,
+			std::bind(&session_impl::on_i2p_open, this, _1));
 	}
+#endif
 
 #ifndef TORRENT_DISABLE_DHT
 	int session_impl::external_udp_port(address const& local_address) const
@@ -2532,13 +2813,18 @@ retry:
 		s.set_command(i2p_stream::cmd_accept);
 		s.set_session_id(m_i2p_conn.session_id());
 
-		s.async_connect(tcp::endpoint()
-			, std::bind(&session_impl::on_i2p_accept, this, _1));
+		s.async_connect(tcp::endpoint(),
+			std::bind(
+				&session_impl::on_i2p_accept, this, _1, std::string(m_i2p_conn.session_id())));
 	}
 
-	void session_impl::on_i2p_accept(error_code const& e)
+	void session_impl::on_i2p_accept(error_code const& e, string_view const session_id)
 	{
 		COMPLETE_ASYNC("session_impl::on_i2p_accept");
+		// whatever the outcome, this accept is done. A socket left behind would
+		// keep open_new_incoming_i2p_connection() from ever accepting again,
+		// not even on a new SAM session
+		auto reset_socket = aux::scope_end([&] { m_i2p_listen_socket.reset(); });
 		if (e == boost::asio::error::operation_aborted) return;
 		if (e)
 		{
@@ -2552,12 +2838,18 @@ retry:
 			if (should_log())
 				session_log("i2p SAM connection failure: %s", e.message().c_str());
 #endif
-			return;
+			// a router restart leaves the idle SAM control socket looking
+			// open. Don't close a session that replaced this one.
+			if (session_id == m_i2p_conn.session_id())
+			{
+				error_code ignore;
+				m_i2p_conn.close(ignore);
+			}
 		}
-
 		// reject before a peer_connection exists, so an invalid destination
 		// cannot trigger the torrent's connection limit eviction
-		if (!is_valid_i2p_destination(std::get<i2p_stream>(*m_i2p_listen_socket).destination()))
+		else if (!is_valid_i2p_destination(
+					 std::get<i2p_stream>(*m_i2p_listen_socket).destination()))
 		{
 #ifndef TORRENT_DISABLE_LOGGING
 			if (should_log())
@@ -2569,6 +2861,8 @@ retry:
 			incoming_connection(std::move(*m_i2p_listen_socket));
 		}
 		m_i2p_listen_socket.reset();
+		// don't reset the socket the next accept is about to use
+		reset_socket.disarm();
 		open_new_incoming_i2p_connection();
 	}
 
@@ -2621,8 +2915,8 @@ retry:
 			session_log("attempting i2p reconnection");
 #endif
 
-		// Attempt to reconnect
-		update_i2p_bridge();
+		m_i2p_reconnecting = false;
+		open_i2p_bridge();
 	}
 #endif
 
@@ -3175,9 +3469,16 @@ retry:
 			return;
 		}
 
+#if TORRENT_USE_I2P
+		bool const i2p = is_i2p(s);
+#else
+		bool const i2p = false;
+#endif
+
 		// if there are outgoing interfaces specified, verify this
-		// peer is correctly bound to one of them
-		if (!m_outgoing_interfaces.empty())
+		// peer is correctly bound to one of them. i2p connections are exempt,
+		// their local endpoint is our end of the SAM bridge connection
+		if (!i2p && !m_outgoing_interfaces.empty())
 		{
 			tcp::endpoint local = s.local_endpoint(ec);
 			if (ec)
@@ -3226,14 +3527,13 @@ retry:
 		// coming from our own client through local service discovery
 		// and it does not reflect whether or not a router is open
 		// for incoming connections or not.
-		if (!is_local(endp.address()))
+		if (!i2p && !is_local(endp.address()))
 			m_stats_counters.set_value(counters::has_incoming_connections, 1);
 
-		// this filter is ignored if a single torrent
-		// is set to ignore the filter, since this peer might be
-		// for that torrent
-		if (m_stats_counters[counters::non_filter_torrents] == 0
-			&& m_ip_filter
+		// i2p peers have no IP address to filter on. This filter is also
+		// ignored if a single torrent is set to ignore the filter, since this
+		// peer might be for that torrent
+		if (!i2p && m_stats_counters[counters::non_filter_torrents] == 0 && m_ip_filter
 			&& (m_ip_filter->access(endp.address()) & ip_filter::blocked))
 		{
 #ifndef TORRENT_DISABLE_LOGGING
@@ -6859,7 +7159,7 @@ retry:
 		for (auto const& l : m_listen_sockets)
 		{
 			error_code ec;
-			set_socket_buffer_size(l->udp_sock->sock, m_settings, ec);
+			set_udp_socket_buffer_size(*l, m_settings, ec);
 #ifndef TORRENT_DISABLE_LOGGING
 			if (ec && should_log())
 			{
@@ -6868,6 +7168,8 @@ retry:
 					, l->udp_sock->sock.local_port(), print_error(ec).c_str());
 			}
 #endif
+			if (!l->sock)
+				continue;
 			ec.clear();
 			set_socket_buffer_size(*l->sock, m_settings, ec);
 #ifndef TORRENT_DISABLE_LOGGING

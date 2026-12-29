@@ -35,7 +35,7 @@
   },
   "add_torrent_params::bitfield": {
    "kind": "field",
-   "md": "if set, indicates which hashes are included in the corresponding vector of `merkle_trees`. These bitmasks always cover the full tree, a cleared bit means the hash is all zeros (i.e. not set) and set bit means the next hash in the corresponding vector in `merkle_trees` is the hash for that node. This is an optimization to avoid storing a lot of zeros."
+   "md": "if set, indicates which hashes are included in the corresponding vector of `merkle_trees`. A cleared bit means the hash is all zeros (i.e. not set) and set bit means the next hash in the corresponding vector in `merkle_trees` is the hash for that node. This is an optimization to avoid storing a lot of zeros. A bitmask may be shorter than the full tree, nodes past its end are not set."
   },
   "add_torrent_params::comment": {
    "kind": "field",
@@ -63,7 +63,7 @@
   },
   "add_torrent_params::have_pieces": {
    "kind": "field",
-   "md": "this is a bitfield indicating which pieces we already have of this torrent."
+   "md": "this is a bitfield indicating which pieces we already have of this torrent. If it has fewer bits than the torrent has pieces, it was saved while checking files. It then covers the pieces checked so far, rounded down to a multiple of 8, and checking resumes from the end of it."
   },
   "add_torrent_params::info_hashes": {
    "kind": "field",
@@ -147,7 +147,7 @@
   },
   "add_torrent_params::trackers": {
    "kind": "field",
-   "md": "If the torrent doesn't have a tracker, but relies on the DHT to find peers, the `trackers` can specify tracker URLs for the torrent."
+   "md": "If the torrent doesn't have a tracker, but relies on the DHT to find peers, the `trackers` can specify tracker URLs for the torrent.\n\nThe URLs are expected to be in their encoded form, i.e. any character that is not valid in a URL has to be percent-encoded already. libtorrent announces to the URL as it is, it does not encode it, so a raw string here would form a malformed request. The functions that build an add_torrent_params from parsed input (load_torrent_file(), parse_magnet_uri() and read_resume_data()) leave out URLs that are not valid tracker URLs."
   },
   "add_torrent_params::upload_limit": {
    "kind": "field",
@@ -687,7 +687,7 @@
   },
   "bool_types::allow_i2p_mixed": {
    "kind": "enum_value",
-   "md": "if this is true, i2p torrents (see torrent_flags::i2p_torrent) are allowed to also get peers from other sources than i2p trackers, and connect to regular IPs, not providing any anonymization. This may be useful if the user is not interested in the anonymization of i2p, but still wants to be able to connect to i2p peers.\n\nThis setting only applies to torrents that have neither the torrent_flags::allow_i2p_peers nor the torrent_flags::allow_clearnet_peers flag set. Prefer setting those flags to control which peers each torrent may use. Disabling this setting does not disconnect clearnet peers that are already connected."
+   "md": "if this is true, i2p torrents (see torrent_flags::i2p_torrent) are allowed to also get peers from other sources than i2p trackers, and connect to regular IPs, not providing any anonymization. This may be useful if the user is not interested in the anonymization of i2p, but still wants to be able to connect to i2p peers. Since all torrents in a session share one i2p destination, this also removes the anonymity of i2p-only torrents in the same session, see torrent_flags::allow_i2p_peers.\n\nThis setting only applies to torrents that have neither the torrent_flags::allow_i2p_peers nor the torrent_flags::allow_clearnet_peers flag set. Prefer setting those flags to control which peers each torrent may use. Disabling this setting does not disconnect clearnet peers that are already connected."
   },
   "bool_types::allow_idna": {
    "kind": "enum_value",
@@ -1393,13 +1393,21 @@
    "kind": "method",
    "md": "calculate the target hash for an immutable item."
   },
+  "dht::max_item_size": {
+   "kind": "constant",
+   "md": "the max size of the bencoded form of a DHT item's value, including framing, such as the length prefix of a string (BEP 44). Nodes reject items larger than this."
+  },
+  "dht::max_salt_size": {
+   "kind": "constant",
+   "md": "the max size of the salt of a mutable DHT item (BEP 44)"
+  },
   "dht::node": {
    "kind": "method",
    "md": "get the closest node to the id with the given family_name"
   },
   "dht::sign_mutable_item": {
    "kind": "method",
-   "md": "given a byte range `v` and an optional byte range `salt`, a sequence number, public key `pk` (must be 32 bytes) and a secret key `sk` (must be 64 bytes), this function produces a signature which is written into a 64 byte buffer pointed to by `sig`. The caller is responsible for allocating the destination buffer that's passed in as the `sig` argument. Typically it would be allocated on the stack."
+   "md": "given a byte range `v` and an optional byte range `salt`, a sequence number, public key `pk` (must be 32 bytes) and a secret key `sk` (must be 64 bytes), this function returns the ed25519 signature. Nodes reject items whose `v` is larger than max_item_size or whose `salt` is larger than max_salt_size."
   },
   "dht::verify_message_impl": {
    "kind": "method",
@@ -1959,11 +1967,11 @@
   },
   "disk_interface::async_hash": {
    "kind": "method",
-   "md": "Compute hash(es) for the specified piece. Unless the v1_hash flag is set (in `flags`), the SHA-1 hash of the whole piece does not need to be computed.\n\nThe `v2` span is optional and can be empty, which means v2 hashes should not be computed. If v2 is non-empty it must be at least large enough to hold all v2 blocks in the piece, and this function will fill in the span with the SHA-256 block hashes of the piece.\n\nThe contents of the `v2` span on entry are not read by the implementation; it is treated as output only. Callers may safely reuse the same buffer across pieces without clearing it."
+   "md": "Compute hash(es) for the specified piece. Unless the v1_hash flag is set (in `flags`), the SHA-1 hash of the whole piece does not need to be computed.\n\nThe `v2` span is optional and can be empty, which means v2 hashes should not be computed. If v2 is non-empty it must be at least large enough to hold all v2 blocks in the piece, and this function will fill in the span with the SHA-256 block hashes of the piece.\n\nThe contents of the `v2` span on entry are not read by the implementation; it is treated as output only. Callers may safely reuse the same buffer across pieces without clearing it.\n\nThe hash returned must reflect the data of every `async_write()` to the piece that was issued before the `async_hash()` call.\n\nlibtorrent issues `async_hash()` at most once per piece between two fence operations on the storage. The fence operations are async_clear_piece(), async_check_files(), async_move_storage(), async_release_files(), async_stop_torrent(), async_rename_file(), async_delete_files() and async_set_file_priority(). Within that span, the calls for a piece are zero or more `async_write()` calls for its blocks, followed by one `async_hash()`. No further `async_write()` or `async_hash()` is issued for that piece until the next fence, typically async_clear_piece() after the piece failed its hash check.\n\nThe one exception is a piece hashed with no `async_write()` to it since the last fence, as when checking files that are already on disk. Once the handler of such an `async_hash()` has been called, the piece may be written and hashed again without an intervening fence. While it is outstanding, no other call is issued for the piece.\n\nA disk I/O implementation may rely on this."
   },
   "disk_interface::async_hash2": {
    "kind": "method",
-   "md": "computes the v2 hash (SHA-256) of a single block. The block at `offset` in piece `piece`."
+   "md": "computes the v2 hash (SHA-256) of a single block. The block at `offset` in piece `piece`.\n\n.. note:: This function is deprecated. libtorrent never calls it, and implementations do not need to support it. It is not covered by the `async_hash()` contract above."
   },
   "disk_interface::async_move_storage": {
    "kind": "method",
@@ -2007,7 +2015,7 @@
   },
   "disk_interface::remove_torrent": {
    "kind": "method",
-   "md": "remove the storage with the specified index. This is not expected to delete any files from disk, just to clean up any resources associated with the specified storage."
+   "md": "remove the storage with the specified index. This is not expected to delete any files from disk, just to clean up any resources associated with the specified storage.\n\nThe caller must not remove a storage while any job on it is outstanding, i.e. posted but whose completion handler has not yet run. Typically this is ensured by calling async_stop_torrent() and waiting for it to complete first. After removal, the index may be reused by a new storage."
   },
   "disk_interface::sequential_access": {
    "kind": "constant",
@@ -3255,7 +3263,7 @@
   },
   "file_storage::map_block": {
    "kind": "method",
-   "md": "returns a list of file_slice objects representing the portions of files the specified piece index, byte offset and size range overlaps. this is the inverse mapping of map_file().\n\nPreconditions of this function is that the input range is within the torrents address space. `piece` may not be negative and\n\n`piece` * piece_size + `offset` + `size`\n\nmay not exceed the total size of the torrent."
+   "md": "returns a list of file_slice objects representing the portions of files the specified piece index, byte offset and size range overlaps. this is the inverse mapping of map_file(). If `size` is 0, a single, zero-sized, file_slice is returned, referring to the file containing the byte at the specified offset. If that offset is the end of the torrent, the slice refers to the end of the last file, which may be an empty file.\n\nPreconditions of this function is that the input range is within the torrents address space. `piece` may not be negative and\n\n`piece` * piece_size + `offset` + `size`\n\nmay not exceed the total size of the torrent."
   },
   "file_storage::map_file": {
    "kind": "method",
@@ -3492,6 +3500,10 @@
   "i2p_stream::m_buffer": {
    "kind": "field",
    "md": "send and receive buffer"
+  },
+  "i2p_stream::m_id": {
+   "kind": "field",
+   "md": "i2p_connection replaces its session ID when it opens a new SAM session, possibly before this stream has sent its command"
   },
   "i2p_stream::max_line_length": {
    "kind": "constant",
@@ -3915,7 +3927,7 @@
   },
   "int_types::recv_socket_buffer_size": {
    "kind": "enum_value",
-   "md": "specifies the buffer sizes set on peer sockets. 0 means the OS default (i.e. don't change the buffer sizes). The socket buffer sizes are changed using setsockopt() with SOL_SOCKET/SO_RCVBUF and SO_SNDBUFFER.\n\nNote that uTP peers share a single UDP socket buffer for each of the `listen_interfaces`, along with DHT and UDP tracker traffic. If the buffer size is too small for the combined traffic through the socket, packets may be dropped."
+   "md": "specifies the buffer sizes set on peer sockets. 0 means the OS default (i.e. don't change the buffer sizes). The socket buffer sizes are changed using setsockopt() with SOL_SOCKET/SO_RCVBUF and SO_SNDBUFFER.\n\nNote that uTP peers share a single UDP socket buffer for each of the `listen_interfaces`, along with DHT and UDP tracker traffic. If the buffer size is too small for the combined traffic through the socket, packets may be dropped. The UDP socket's receive buffer is never set lower than 1.5 MiB (subject to OS limits). The receive window advertised to uTP peers is capped based on the UDP socket's actual receive buffer size."
   },
   "int_types::request_queue_time": {
    "kind": "enum_value",
@@ -3963,7 +3975,7 @@
   },
   "int_types::send_socket_buffer_size": {
    "kind": "enum_value",
-   "md": "specifies the buffer sizes set on peer sockets. 0 means the OS default (i.e. don't change the buffer sizes). The socket buffer sizes are changed using setsockopt() with SOL_SOCKET/SO_RCVBUF and SO_SNDBUFFER.\n\nNote that uTP peers share a single UDP socket buffer for each of the `listen_interfaces`, along with DHT and UDP tracker traffic. If the buffer size is too small for the combined traffic through the socket, packets may be dropped."
+   "md": "specifies the buffer sizes set on peer sockets. 0 means the OS default (i.e. don't change the buffer sizes). The socket buffer sizes are changed using setsockopt() with SOL_SOCKET/SO_RCVBUF and SO_SNDBUFFER.\n\nNote that uTP peers share a single UDP socket buffer for each of the `listen_interfaces`, along with DHT and UDP tracker traffic. If the buffer size is too small for the combined traffic through the socket, packets may be dropped. The UDP socket's receive buffer is never set lower than 1.5 MiB (subject to OS limits). The receive window advertised to uTP peers is capped based on the UDP socket's actual receive buffer size."
   },
   "int_types::share_mode_target": {
    "kind": "enum_value",
@@ -5427,6 +5439,11 @@
    "type": "gauge"
   },
   "metric:peer.num_peers_up_unchoked_optimistic": {
+   "kind": "metric",
+   "md": "the number of peer connections for each kind of socket. `num_peers_half_open` counts half-open (connecting) peers, no other count includes those peers. `num_peers_up_unchoked_all` is the total number of unchoked peers, whereas `num_peers_up_unchoked` only are unchoked peers that count against the limit (i.e. excluding peers that are unchoked because the limit doesn't apply to them). `num_peers_up_unchoked_optimistic` is the number of optimistically unchoked peers.",
+   "type": "gauge"
+  },
+  "metric:peer.num_rtc_peers": {
    "kind": "metric",
    "md": "the number of peer connections for each kind of socket. `num_peers_half_open` counts half-open (connecting) peers, no other count includes those peers. `num_peers_up_unchoked_all` is the total number of unchoked peers, whereas `num_peers_up_unchoked` only are unchoked peers that count against the limit (i.e. excluding peers that are unchoked because the limit doesn't apply to them). `num_peers_up_unchoked_optimistic` is the number of optimistically unchoked peers.",
    "type": "gauge"
@@ -8429,7 +8446,7 @@
   },
   "torrent_flags::allow_i2p_peers": {
    "kind": "constant",
-   "md": "allow_i2p_peers and allow_clearnet_peers select which networks the torrent may use to find and connect to peers. Clearnet covers everything that isn't i2p: TCP, uTP, WebRTC, web seeds, the DHT, local service discovery and non-i2p trackers.\n\n========= ============== ============================================ i2p       clearnet       peers ========= ============== ============================================ not set   not set        determined by i2p_torrent and allow_i2p_mixed set       not set        i2p only not set   set            clearnet only set       set            both i2p and clearnet (mixed) ========= ============== ============================================\n\nWhen neither flag is set (the default), an i2p torrent (see i2p_torrent) only uses i2p peers, unless the allow_i2p_mixed setting is enabled. Other torrents use both i2p and clearnet peers. When either flag is set, the flags take precedence over i2p_torrent and allow_i2p_mixed. Mixing i2p and clearnet peers requires setting both flags.\n\nThese flags cannot be changed after the torrent is added. To change them, remove the torrent and add it back with the new flags (and its resume data)."
+   "md": "allow_i2p_peers and allow_clearnet_peers select which networks the torrent may use to find and connect to peers. Clearnet covers everything that isn't i2p: TCP, uTP, WebRTC, web seeds, the DHT, local service discovery and non-i2p trackers.\n\n========= ============== ============================================ i2p       clearnet       peers ========= ============== ============================================ not set   not set        determined by i2p_torrent and allow_i2p_mixed set       not set        i2p only not set   set            clearnet only set       set            both i2p and clearnet (mixed) ========= ============== ============================================\n\nWhen neither flag is set (the default), an i2p torrent (see i2p_torrent) only uses i2p peers, unless the allow_i2p_mixed setting is enabled. Other torrents use both i2p and clearnet peers. When either flag is set, the flags take precedence over i2p_torrent and allow_i2p_mixed. Mixing i2p and clearnet peers requires setting both flags.\n\nThese flags cannot be changed after the torrent is added. To change them, remove the torrent and add it back with the new flags (and its resume data).\n\n.. warning:: All torrents in a session share a single i2p destination. A torrent that uses both i2p and clearnet peers lets its trackers and peers link the session's IP address to that destination, which also removes the anonymity of every i2p-only torrent in the session. This includes torrents that aren't i2p torrents and have neither flag set, when the session is configured with a SAM connection. To keep i2p torrents anonymous, run them in a separate session from torrents that use clearnet peers."
   },
   "torrent_flags::apply_ip_filter": {
    "kind": "constant",
@@ -8465,7 +8482,7 @@
   },
   "torrent_flags::i2p_torrent": {
    "kind": "constant",
-   "md": "marks the torrent as an \"i2p torrent\". It is used to decide which peers are allowed when neither allow_i2p_peers nor allow_clearnet_peers is set. In that case, an i2p torrent only uses i2p peers, unless the allow_i2p_mixed setting is enabled, and a torrent without this flag uses both i2p and clearnet peers (i2p peers on the off-chance that a tracker returns them and the session is configured with a SAM connection).\n\nTo control which peers a torrent may use, prefer setting allow_i2p_peers and allow_clearnet_peers, which take precedence over this flag and allow_i2p_mixed.\n\nChanging this flag on a running torrent does not disconnect or remove peers that are already connected or in the peer list. Whether the ut_pex and i2p_pex extensions are enabled, and whether the DHT nodes from the .torrent file are pinged, is decided when the torrent is added.\n\nThis flag is set automatically when adding a torrent that has at least one tracker whose hostname ends with .i2p. It's also set by parse_magnet_uri(), load_torrent_file() and friends, and read_resume_data() if the tracker list contains such URL."
+   "md": "marks the torrent as an \"i2p torrent\". It is used to decide which peers are allowed when neither allow_i2p_peers nor allow_clearnet_peers is set. In that case, an i2p torrent only uses i2p peers, unless the allow_i2p_mixed setting is enabled, and a torrent without this flag uses both i2p and clearnet peers (i2p peers when the session is configured with a SAM connection, e.g. from incoming i2p connections, i2p_pex and i2p trackers added after the torrent). See the warning under allow_i2p_peers about mixing i2p and clearnet peers in one session.\n\nTo control which peers a torrent may use, prefer setting allow_i2p_peers and allow_clearnet_peers, which take precedence over this flag and allow_i2p_mixed.\n\nChanging this flag on a running torrent does not disconnect or remove peers that are already connected or in the peer list. Whether the ut_pex and i2p_pex extensions are enabled, and whether the DHT nodes from the .torrent file are pinged, is decided when the torrent is added.\n\nThis flag is set automatically when adding a torrent that has at least one tracker whose hostname ends with .i2p. It's also set by parse_magnet_uri(), load_torrent_file() and friends, and read_resume_data() if the tracker list contains such URL."
   },
   "torrent_flags::need_save_resume": {
    "kind": "constant",
@@ -8525,7 +8542,7 @@
   },
   "torrent_handle::add_piece": {
    "kind": "method",
-   "md": "This function will write `data` to the storage as piece `piece`, as if it had been downloaded from a peer.\n\nBy default, data that's already been downloaded is not overwritten by this buffer. If you trust this data to be correct (and pass the piece hash check) you may pass the overwrite_existing flag. This will instruct libtorrent to overwrite any data that may already have been downloaded with this data.\n\nSince the data is written asynchronously, you may know that is passed or failed the hash check by waiting for piece_finished_alert or hash_failed_alert.\n\nAdding pieces while the torrent is being checked (i.e. in torrent_status::checking_files state) is not supported.\n\nThe overload taking a raw pointer to the data is a blocking call. It won't return until the libtorrent thread has copied the data into its disk write buffer. `data` is expected to point to a buffer of as many bytes as the size of the specified piece. For v2-only torrents, pieces at the end of files may not be full sized.\n\nThe data in the buffer is copied and passed on to the disk IO thread to be written at some later point in time.\n\nThe overload taking a `std::vector<char>` is not blocking, it will send the buffer to the main thread and return immediately."
+   "md": "This function will write `data` to the storage as piece `piece`, as if it had been downloaded from a peer.\n\nOnly the blocks of the piece that have not been downloaded yet are written. Pieces we already have, and blocks already downloaded, are not written to.\n\nSince the data is written asynchronously, you may know that is passed or failed the hash check by waiting for piece_finished_alert or hash_failed_alert.\n\nAdding pieces while the torrent is being checked (i.e. in torrent_status::checking_files state) is not supported.\n\nThe overload taking a raw pointer to the data is a blocking call. It won't return until the libtorrent thread has copied the data into its disk write buffer. `data` is expected to point to a buffer of as many bytes as the size of the specified piece. For v2-only torrents, pieces at the end of files may not be full sized.\n\nThe data in the buffer is copied and passed on to the disk IO thread to be written at some later point in time.\n\nThe overload taking a `std::vector<char>` is not blocking, it will send the buffer to the main thread and return immediately."
   },
   "torrent_handle::add_url_seed": {
    "kind": "method",
@@ -8657,7 +8674,7 @@
   },
   "torrent_handle::overwrite_existing": {
    "kind": "constant",
-   "md": "instruct libtorrent to overwrite any data that may already have been downloaded with the data of the new piece being added. Using this flag when adding a piece that is actively being downloaded from other peers may have some unexpected consequences, as blocks currently being downloaded from peers may not be replaced."
+   "md": "This flag has no effect. Blocks that have already been downloaded, or are being written or hash checked, are never overwritten, since that would require synchronizing with the disk subsystem. Only the missing blocks of a piece are written. To replace data that failed the hash check, add the piece again once hash_failed_alert has been posted for it."
   },
   "torrent_handle::pause": {
    "kind": "method",
@@ -9397,7 +9414,7 @@
   },
   "traversal_algorithm::filtered": {
    "kind": "method",
-   "md": "returns true if addr is blocked by the DHT IP filter, i.e. settings_pack::apply_filter_to_dht is enabled and the observer's IP filter blocks it. add_entry() does not perform this check itself; callers are expected to have filtered addr first"
+   "md": "returns true if addr has port 0, or is blocked by the DHT IP filter, i.e. settings_pack::apply_filter_to_dht is enabled and the observer's IP filter blocks it. add_entry() does not perform this check itself; callers are expected to have filtered addr first"
   },
   "traversal_algorithm::m_abort": {
    "kind": "field",
@@ -9530,6 +9547,10 @@
   "upnp::m_refresh_timer": {
    "kind": "field",
    "md": "timer used to refresh mappings"
+  },
+  "upnp::m_resolver": {
+   "kind": "field",
+   "md": "UPnP devices are only ever contacted by IP address, never by host name"
   },
   "upnp::m_retry_count": {
    "kind": "field",

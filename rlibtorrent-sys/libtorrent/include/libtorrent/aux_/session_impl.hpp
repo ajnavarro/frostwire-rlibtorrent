@@ -176,6 +176,11 @@ namespace aux {
 			return {local_endpoint.address(), local_endpoint.port()};
 		}
 
+		int max_receive_window() const override { return max_utp_receive_window; }
+
+		// derived from the UDP socket's kernel receive buffer size
+		int max_utp_receive_window = std::numeric_limits<int>::max();
+
 		// returns true if this listen socket/interface can reach and be reached
 		// by the given address. This is useful to know whether it should be
 		// announced to a tracker (given the tracker's IP) or whether it should
@@ -259,13 +264,7 @@ namespace aux {
 		bool incoming_connection = false;
 
 	private:
-		// non-atomic is fine: listen_socket_t is only ever constructed on
-		// the network thread.
-		static std::uint32_t next_id()
-		{
-			static std::uint32_t next = 0;
-			return ++next;
-		}
+		static std::uint32_t next_id();
 	};
 
 		struct TORRENT_EXTRA_EXPORT listen_endpoint_t
@@ -754,9 +753,10 @@ namespace aux {
 			char const* i2p_session() const override { return m_i2p_conn.session_id(); }
 			std::string const& local_i2p_endpoint() const override { return m_i2p_conn.local_endpoint(); }
 
+			void open_i2p_bridge();
 			void on_i2p_open(error_code const& ec);
 			void open_new_incoming_i2p_connection();
-			void on_i2p_accept(error_code const& e);
+			void on_i2p_accept(error_code const& e, string_view session_id);
 			void schedule_i2p_reconnect();
 			void on_i2p_reconnect_timer(error_code const& ec);
 #endif

@@ -202,7 +202,7 @@ flag_type! {
         /// An I2P torrent: its peers are reached through the I2P network.
         ///
         /// <!-- libtorrent:torrent_flags::i2p_torrent -->
-        /// marks the torrent as an "i2p torrent". It is used to decide which peers are allowed when neither allow_i2p_peers nor allow_clearnet_peers is set. In that case, an i2p torrent only uses i2p peers, unless the allow_i2p_mixed setting is enabled, and a torrent without this flag uses both i2p and clearnet peers (i2p peers on the off-chance that a tracker returns them and the session is configured with a SAM connection).
+        /// marks the torrent as an "i2p torrent". It is used to decide which peers are allowed when neither allow_i2p_peers nor allow_clearnet_peers is set. In that case, an i2p torrent only uses i2p peers, unless the allow_i2p_mixed setting is enabled, and a torrent without this flag uses both i2p and clearnet peers (i2p peers when the session is configured with a SAM connection, e.g. from incoming i2p connections, i2p_pex and i2p trackers added after the torrent). See the warning under allow_i2p_peers about mixing i2p and clearnet peers in one session.
         ///
         /// To control which peers a torrent may use, prefer setting allow_i2p_peers and allow_clearnet_peers, which take precedence over this flag and allow_i2p_mixed.
         ///
@@ -231,6 +231,8 @@ flag_type! {
         /// When neither flag is set (the default), an i2p torrent (see i2p_torrent) only uses i2p peers, unless the allow_i2p_mixed setting is enabled. Other torrents use both i2p and clearnet peers. When either flag is set, the flags take precedence over i2p_torrent and allow_i2p_mixed. Mixing i2p and clearnet peers requires setting both flags.
         ///
         /// These flags cannot be changed after the torrent is added. To change them, remove the torrent and add it back with the new flags (and its resume data).
+        ///
+        /// .. warning:: All torrents in a session share a single i2p destination. A torrent that uses both i2p and clearnet peers lets its trackers and peers link the session's IP address to that destination, which also removes the anonymity of every i2p-only torrent in the session. This includes torrents that aren't i2p torrents and have neither flag set, when the session is configured with a SAM connection. To keep i2p torrents anonymous, run them in a separate session from torrents that use clearnet peers.
         ALLOW_I2P_PEERS = 26,
         /// The torrent may use clearnet peers: everything that is not I2P (TCP, uTP, WebRTC, web seeds, the DHT,
         /// local service discovery and non-I2P trackers). See [`ALLOW_I2P_PEERS`](Self::ALLOW_I2P_PEERS); like

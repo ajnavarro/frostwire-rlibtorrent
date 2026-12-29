@@ -406,6 +406,10 @@ TORRENT_VERSION_NAMESPACE_4
 		// returns a list of file_slice objects representing the portions of
 		// files the specified piece index, byte offset and size range overlaps.
 		// this is the inverse mapping of map_file().
+		// If ``size`` is 0, a single, zero-sized, file_slice is returned,
+		// referring to the file containing the byte at the specified offset.
+		// If that offset is the end of the torrent, the slice refers to the
+		// end of the last file, which may be an empty file.
 		//
 		// Preconditions of this function is that the input range is within the
 		// torrents address space. ``piece`` may not be negative and
@@ -936,6 +940,14 @@ namespace aux {
 	// this compares the two.
 	TORRENT_EXTRA_EXPORT
 	bool files_compatible(file_storage const& lhs, file_storage const& rhs);
+
+#if TORRENT_ABI_VERSION < 4
+	// true if both have the same files at the same offsets, with the same
+	// symlinks, ignoring their names. Only then can the paths of one be used
+	// as renames of the other
+	TORRENT_EXTRA_EXPORT
+	bool same_file_layout(file_storage const& lhs, file_storage const& rhs);
+#endif
 
 	// returns the piece range that entirely falls within the specified file. the
 	// end piece is one-past the last piece that entirely falls within the file.

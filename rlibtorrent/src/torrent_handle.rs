@@ -859,7 +859,7 @@ impl TorrentHandle {
     /// <!-- libtorrent:torrent_handle::add_piece -->
     /// This function will write `data` to the storage as piece `piece`, as if it had been downloaded from a peer.
     ///
-    /// By default, data that's already been downloaded is not overwritten by this buffer. If you trust this data to be correct (and pass the piece hash check) you may pass the overwrite_existing flag. This will instruct libtorrent to overwrite any data that may already have been downloaded with this data.
+    /// Only the blocks of the piece that have not been downloaded yet are written. Pieces we already have, and blocks already downloaded, are not written to.
     ///
     /// Since the data is written asynchronously, you may know that is passed or failed the hash check by waiting for piece_finished_alert or hash_failed_alert.
     ///

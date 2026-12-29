@@ -224,6 +224,8 @@ fn main() {
             println!("cargo:rustc-link-lib=c++");
             println!("cargo:rustc-link-lib=framework=SystemConfiguration");
             println!("cargo:rustc-link-lib=framework=CoreFoundation");
+            // libtorrent loads the trusted root certificates from the system keychain.
+            println!("cargo:rustc-link-lib=framework=Security");
         }
         "windows" => {
             // advapi32 and user32: a static OpenSSL calls into them (event log, CryptoAPI, message boxes).

@@ -46,6 +46,7 @@ see LICENSE file.
 #include <functional>
 
 using namespace std::placeholders;
+using namespace std::chrono_literals;
 
 namespace libtorrent {
 
@@ -55,6 +56,39 @@ using namespace aux;
 // limit the internal list of global mappings to a small size
 // this can be changed once the entire UPnP code is refactored
 constexpr std::size_t max_global_mappings = 50;
+
+namespace aux {
+
+// must be safe to destroy with lookups outstanding, so posted handlers don't
+// refer back to it
+struct ip_literal_resolver final : resolver_interface
+{
+	explicit ip_literal_resolver(io_context& ios)
+		: m_ios(ios)
+	{}
+
+	void async_resolve(std::string const& host, resolver_flags, callback_t h) override
+	{
+		error_code ec;
+		address const ip = make_address(host, ec);
+		if (ec)
+		{
+			post(m_ios, [cb = std::move(h)] {
+				cb(boost::asio::error::host_not_found, std::vector<address>{});
+			});
+			return;
+		}
+		post(m_ios, [cb = std::move(h), ip] { cb(error_code{}, std::vector<address>{ip}); });
+	}
+
+	void abort() override {}
+	void set_cache_timeout(seconds) override {}
+
+private:
+	io_context& m_ios;
+};
+
+}
 
 namespace upnp_errors
 {
@@ -102,7 +136,7 @@ upnp::upnp(io_context& ios,
 	: m_settings(settings)
 	, m_callback(cb)
 	, m_io_service(ios)
-	, m_resolver(ios)
+	, m_resolver(std::make_unique<ip_literal_resolver>(ios))
 	, m_multicast(ios)
 	, m_unicast(ios)
 	, m_broadcast_timer(ios)
@@ -128,26 +162,26 @@ void upnp::start()
 
 	error_code ec;
 	open_multicast_socket(m_multicast, ec);
-#ifndef TORRENT_DISABLE_LOGGING
-	if (ec && should_log())
+	if (ec)
 	{
-		log("failed to open multicast socket: \"%s\""
-			, ec.message().c_str());
-		m_disabled = true;
+#ifndef TORRENT_DISABLE_LOGGING
+		if (should_log())
+			log("failed to open multicast socket: \"%s\"", ec.message().c_str());
+#endif
+		disable(ec);
 		return;
 	}
-#endif
 
 	open_unicast_socket(m_unicast, ec);
-#ifndef TORRENT_DISABLE_LOGGING
-	if (ec && should_log())
+	if (ec)
 	{
-		log("failed to open unicast socket: \"%s\""
-			, ec.message().c_str());
-		m_disabled = true;
+#ifndef TORRENT_DISABLE_LOGGING
+		if (should_log())
+			log("failed to open unicast socket: \"%s\"", ec.message().c_str());
+#endif
+		disable(ec);
 		return;
 	}
-#endif
 
 	m_mappings.reserve(2);
 
@@ -160,13 +194,18 @@ namespace {
 
 	// reject Location/control-URL hosts a real IGD would never use, to block
 	// SSRF via forged SSDP replies or device descriptions. RFC1918 stays
-	// allowed since that is where real devices live. only IP literals are
-	// checked here, not DNS names.
+	// allowed since that is where real devices live. host names are rejected,
+	// a device on the local network is expected to be addressed by IP.
 	bool invalid_upnp_host(std::string const& hostname)
 	{
 		error_code ec;
-		address const addr = make_address(hostname.c_str(), ec);
-		if (ec) return false;
+		address const a = make_address(hostname.c_str(), ec);
+		if (ec)
+			return true;
+		// boost's address_v6 predicates only match the native v6 forms, so an
+		// IPv4-mapped address like ::ffff:127.0.0.1 would pass the checks below
+		// even though connecting to it reaches the IPv4 address it embeds
+		address const addr = aux::normalize_address(a);
 		return addr.is_unspecified() || addr.is_loopback() || aux::is_link_local(addr)
 			|| addr.is_multicast();
 	}
@@ -451,7 +490,7 @@ void upnp::connect(rootdevice& d)
 #endif
 		if (d.upnp_connection) d.upnp_connection->close();
 		d.upnp_connection = std::make_shared<aux::http_connection>(m_io_service,
-			m_resolver,
+			*m_resolver,
 			std::bind(&upnp::on_upnp_xml, self(), _1, _2, std::ref(d), _4),
 			default_max_bottled_buffer_size,
 			http_connect_handler(),
@@ -462,7 +501,7 @@ void upnp::connect(rootdevice& d)
 			m_ssl_ctx
 #endif
 		);
-		d.upnp_connection->get(d.url, seconds(30));
+		d.upnp_connection->get(d.url, 30s, nullptr, 0);
 	}
 	catch (std::exception const& exc)
 	{
@@ -480,7 +519,9 @@ void upnp::on_reply(aux::socket_package& s, error_code const& ec, std::size_t co
 	COMPLETE_ASYNC("upnp::on_reply");
 
 	if (ec == boost::asio::error::operation_aborted) return;
-	if (m_closing) return;
+	// disable() closes the sockets
+	if (m_closing || m_disabled)
+		return;
 
 	std::shared_ptr<upnp> me(self());
 	udp::endpoint const from = s.remote;
@@ -886,7 +927,7 @@ void upnp::update_map(rootdevice& d, port_mapping_t const i)
 
 		if (d.upnp_connection) d.upnp_connection->close();
 		d.upnp_connection = std::make_shared<http_connection>(m_io_service,
-			m_resolver,
+			*m_resolver,
 			std::bind(&upnp::on_upnp_map_response, self(), _1, _2, std::ref(d), i, _4),
 			default_max_bottled_buffer_size,
 			std::bind(&upnp::create_port_mapping, self(), _1, std::ref(d), i),
@@ -899,14 +940,13 @@ void upnp::update_map(rootdevice& d, port_mapping_t const i)
 		);
 
 		bind_info_t bi{m.device, m.local_ep.address()};
-		d.upnp_connection->start(d.hostname, d.port
-			, seconds(10), nullptr, false, 5, bi);
+		d.upnp_connection->start(d.hostname, d.port, 10s, nullptr, false, 0, bi);
 	}
 	else if (m.act == portmap_action::del)
 	{
 		if (d.upnp_connection) d.upnp_connection->close();
 		d.upnp_connection = std::make_shared<aux::http_connection>(m_io_service,
-			m_resolver,
+			*m_resolver,
 			std::bind(&upnp::on_upnp_unmap_response, self(), _1, _2, std::ref(d), i, _4),
 			default_max_bottled_buffer_size,
 			std::bind(&upnp::delete_port_mapping, self(), std::ref(d), i),
@@ -918,8 +958,7 @@ void upnp::update_map(rootdevice& d, port_mapping_t const i)
 #endif
 		);
 		bind_info_t bi{m.device, m.local_ep.address()};
-		d.upnp_connection->start(d.hostname, d.port
-			, seconds(10), nullptr, false, 5, bi);
+		d.upnp_connection->start(d.hostname, d.port, 10s, nullptr, false, 0, bi);
 	}
 
 	m.act = portmap_action::none;
@@ -1144,9 +1183,25 @@ void upnp::on_upnp_xml(error_code const& e
 		return;
 	}
 
+	// the path of the control URL is written verbatim into the request line of
+	// every SOAP request we send to this device, so an un-encoded CR or LF in it
+	// injects headers into, or splits, that request. Don't log the URL itself,
+	// it is what holds the control characters.
+	if (aux::url_has_unencoded_chars(d.control_url))
+	{
+#ifndef TORRENT_DISABLE_LOGGING
+		if (should_log())
+		{
+			log("ignoring control URL with un-encoded characters, from: %s", d.url.c_str());
+		}
+#endif
+		d.disabled = true;
+		return;
+	}
+
 	if (d.upnp_connection) d.upnp_connection->close();
 	d.upnp_connection = std::make_shared<http_connection>(m_io_service,
-		m_resolver,
+		*m_resolver,
 		std::bind(&upnp::on_upnp_get_ip_address_response, self(), _1, _2, std::ref(d), _4),
 		default_max_bottled_buffer_size,
 		std::bind(&upnp::get_ip_address, self(), std::ref(d)),
@@ -1157,7 +1212,7 @@ void upnp::on_upnp_xml(error_code const& e
 		m_ssl_ctx
 #endif
 	);
-	d.upnp_connection->start(d.hostname, d.port, seconds(10));
+	d.upnp_connection->start(d.hostname, d.port, 10s, nullptr, false, 0);
 }
 
 void upnp::get_ip_address(rootdevice& d)

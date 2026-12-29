@@ -31,6 +31,7 @@ see LICENSE file.
 #include <cstring>
 #include <algorithm>
 #include <functional>
+#include <map>
 #include <set>
 #include <atomic>
 
@@ -621,6 +622,13 @@ TORRENT_VERSION_NAMESPACE_4
 		--file_iter;
 
 		std::int64_t file_offset = target.offset - file_iter->offset;
+		if (size == 0)
+		{
+			ret.push_back(
+				file_slice{file_index_t(int(file_iter - m_files.begin())), file_offset, 0});
+			return ret;
+		}
+
 		for (; size > 0; file_offset -= file_iter->size, ++file_iter)
 		{
 			TORRENT_ASSERT(file_iter != m_files.end());
@@ -1521,16 +1529,23 @@ namespace {
 	{
 		// symlinks are unusual, this function is optimized assuming there are no
 		// symbolic links in the torrent. If we find one symbolic link, we'll
-		// build the hash table of files it's allowed to refer to, but don't pay
+		// build the map of files it's allowed to refer to, but don't pay
 		// that price up-front.
-		std::unordered_map<std::string, file_index_t> file_map;
+		// file_map and dir_links are keyed on paths from the torrent. They are
+		// ordered maps because std::hash is unkeyed, and colliding paths are
+		// cheap to construct, which would make building the table quadratic.
+		std::map<std::string, file_index_t> file_map;
 		bool file_map_initialized = false;
 
-		// sorted view of m_paths for is_directory()
+		// sorted view of m_paths for lookups
 		std::vector<char const*> sorted_paths;
 		bool sorted_paths_initialized = false;
 
-		auto is_directory = [&](std::string const& target) -> bool {
+		auto const path_lt = [](char const* a, std::string const& b) {
+			return std::strcmp(a, b.c_str()) < 0;
+		};
+
+		auto const lower_bound_path = [&](std::string const& target) {
 			if (!sorted_paths_initialized)
 			{
 				sorted_paths.reserve(m_paths.size());
@@ -1543,17 +1558,25 @@ namespace {
 				);
 				sorted_paths_initialized = true;
 			}
+			return std::lower_bound(sorted_paths.begin(), sorted_paths.end(), target, path_lt);
+		};
 
-			auto const path_lt = [](char const* a, std::string const& b) {
-				return std::strcmp(a, b.c_str()) < 0;
-			};
+		// returns the entry in m_paths equal to target, or nullptr
+		auto const find_path = [&](std::string const& target) -> char const* {
+			auto const it = lower_bound_path(target);
+			if (it != sorted_paths.end() && std::strcmp(*it, target.c_str()) == 0)
+				return *it;
+			return nullptr;
+		};
 
-			auto it = std::lower_bound(sorted_paths.begin(), sorted_paths.end(), target, path_lt);
-			if (it != sorted_paths.end() && std::strcmp(*it, target.c_str()) == 0) return true;
+		auto const is_directory = [&](std::string const& target) -> bool {
+			auto const it = lower_bound_path(target);
+			if (it != sorted_paths.end() && std::strcmp(*it, target.c_str()) == 0)
+				return true;
 
 			// a separate search is needed: characters such as '.' (0x2E) sort
 			// before '/' (0x2F), so paths like "a.foo" appear between "a" and
-			// "a/" — we can't conclude from `*it` alone.
+			// "a/", we can't conclude from `*it` alone.
 			std::string prefix = target;
 			prefix += TORRENT_SEPARATOR;
 			auto it2 = std::lower_bound(it, sorted_paths.end(), prefix, path_lt);
@@ -1562,7 +1585,7 @@ namespace {
 		};
 
 		// symbolic links that points to directories
-		std::unordered_map<std::string, std::string> dir_links;
+		std::map<std::string, std::string> dir_links;
 
 		// we validate symlinks in (potentially) 2 passes over the files.
 		// remaining symlinks to validate after the first pass
@@ -1626,11 +1649,10 @@ namespace {
 				std::string target = m_paths[fe.path_index];
 				append_path(target, m_symlinks[fe.symlink_index]);
 				// if it points to a directory, that's OK
-				auto const it = std::find(m_paths.begin(), m_paths.end(), target);
-				if (it != m_paths.end())
+				if (char const* const p = find_path(target))
 				{
-					m_symlinks[fe.symlink_index] = *it;
-					dir_links[internal_file_path(i)] = *it;
+					m_symlinks[fe.symlink_index] = p;
+					dir_links[internal_file_path(i)] = p;
 					continue;
 				}
 
@@ -1728,47 +1750,72 @@ TORRENT_VERSION_NAMESPACE_4_END
 
 namespace aux {
 
-	bool files_compatible(file_storage const& lhs, file_storage const& rhs)
+#if TORRENT_ABI_VERSION < 4
+bool same_file_layout(file_storage const& lhs, file_storage const& rhs)
+{
+	if (lhs.num_files() != rhs.num_files())
+		return false;
+
+	// with the same number of files, equal sizes imply equal offsets
+	for (auto const i : lhs.file_range())
 	{
-		if (lhs.num_files() != rhs.num_files())
-			return false;
-
-		if (lhs.total_size() != rhs.total_size())
-			return false;
-
-		if (lhs.piece_length() != rhs.piece_length())
-			return false;
-
-		// for compatibility, only non-empty and non-pad files matter.
-		// those files all need to match in index, name, size and offset
-		for (file_index_t i : lhs.file_range())
+		if (lhs.file_size(i) != rhs.file_size(i) || lhs.pad_file_at(i) != rhs.pad_file_at(i))
 		{
-			bool const lhs_relevant = !lhs.pad_file_at(i) && lhs.file_size(i) > 0;
-			bool const rhs_relevant = !rhs.pad_file_at(i) && rhs.file_size(i) > 0;
-
-			if (lhs_relevant != rhs_relevant)
-				return false;
-
-			if (!lhs_relevant) continue;
-
-			// we deliberately ignore file attributes like "hidden",
-			// "executable" and mtime here. It's not critical they match
-			if (lhs.pad_file_at(i) != rhs.pad_file_at(i)
-				|| lhs.file_size(i) != rhs.file_size(i)
-				|| lhs.file_path(i) != rhs.file_path(i)
-				|| lhs.file_offset(i) != rhs.file_offset(i))
-			{
-				return false;
-			}
-
-			if ((lhs.file_flags(i) & file_storage::flag_symlink)
-				&& lhs.symlink(i) != rhs.symlink(i))
-			{
-				return false;
-			}
+			return false;
 		}
-		return true;
+
+		// renames don't affect symlinks, a difference means a remap. Restoring
+		// it as a rename would put the original symlink at the remapped path
+		auto const lhs_link = lhs.file_flags(i) & file_storage::flag_symlink;
+		auto const rhs_link = rhs.file_flags(i) & file_storage::flag_symlink;
+		if (lhs_link != rhs_link)
+			return false;
+		if (lhs_link && lhs.symlink(i) != rhs.symlink(i))
+			return false;
 	}
+	return true;
+}
+#endif
+
+bool files_compatible(file_storage const& lhs, file_storage const& rhs)
+{
+	if (lhs.num_files() != rhs.num_files())
+		return false;
+
+	if (lhs.total_size() != rhs.total_size())
+		return false;
+
+	if (lhs.piece_length() != rhs.piece_length())
+		return false;
+
+	// for compatibility, only non-empty and non-pad files matter.
+	// those files all need to match in index, name, size and offset
+	for (file_index_t i : lhs.file_range())
+	{
+		bool const lhs_relevant = !lhs.pad_file_at(i) && lhs.file_size(i) > 0;
+		bool const rhs_relevant = !rhs.pad_file_at(i) && rhs.file_size(i) > 0;
+
+		if (lhs_relevant != rhs_relevant)
+			return false;
+
+		if (!lhs_relevant)
+			continue;
+
+		// we deliberately ignore file attributes like "hidden",
+		// "executable" and mtime here. It's not critical they match
+		if (lhs.pad_file_at(i) != rhs.pad_file_at(i) || lhs.file_size(i) != rhs.file_size(i)
+			|| lhs.file_path(i) != rhs.file_path(i) || lhs.file_offset(i) != rhs.file_offset(i))
+		{
+			return false;
+		}
+
+		if ((lhs.file_flags(i) & file_storage::flag_symlink) && lhs.symlink(i) != rhs.symlink(i))
+		{
+			return false;
+		}
+	}
+	return true;
+}
 
 	template <typename FileStorage>
 	index_range<piece_index_t> file_piece_range_exclusive(
