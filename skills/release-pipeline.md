@@ -88,27 +88,14 @@ Phase 1 before tagging.
 2. Commit the version bump across workspace `Cargo.toml` / member manifests,
    `Cargo.lock`, and `CHANGELOG.md` as `release: vX.Y.Z`, push `master`, and
    wait for CI to go green on the exact release commit.
-3. Tag and push the annotated tag:
+3. Write `releases/X.Y.Z.md` (the blog post, also the GitHub release's notes) in the same commit. Then, only when the
+   maintainer said to release:
    ```bash
-   git tag -a vX.Y.Z -m "frostwire-rlibtorrent vX.Y.Z" <sha>
-   git push origin vX.Y.Z
+   make release VERSION=X.Y.Z        # the plan
+   make release VERSION=X.Y.Z GO=1   # gates, crates.io (sys first), tag, GitHub, docs, downloads page, blog, tweet draft
    ```
-4. Create the GitHub Release and verify it is neither draft nor prerelease:
-   ```bash
-   gh release create vX.Y.Z --title "frostwire-rlibtorrent vX.Y.Z" --notes-file <notes> --verify-tag
-   gh release view vX.Y.Z --json isDraft,isPrerelease
-   ```
-5. Publish from a **clean detached worktree** of the tag in dependency order
-   (`frostwire-rlibtorrent-sys` first, then `frostwire-rlibtorrent` after the
-   index reflects `-sys`):
-   ```bash
-   git worktree add --detach /tmp/rlibtorrent-publish vX.Y.Z
-   (cd /tmp/rlibtorrent-publish && cargo publish -p frostwire-rlibtorrent-sys)
-   # Wait until crates.io index serves frostwire-rlibtorrent-sys X.Y.Z
-   (cd /tmp/rlibtorrent-publish && cargo publish -p frostwire-rlibtorrent)
-   git worktree remove --force /tmp/rlibtorrent-publish
-   ```
-6. Verify live publication on crates.io and `docs.rs` for both crates.
+   Each step checks the live channel first, so run the same command again after a failure.
+4. Look at the post, its featured image (`make release VERSION=X.Y.Z CARD=1` draws it) and `docs.rs` for both crates.
 
 ## Phase 5 — Post-release audit
 

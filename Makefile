@@ -4,7 +4,7 @@
 # clean, and `make gates` is what CI runs. libtorrent is built from the subset bundled in rlibtorrent-sys/libtorrent (copied from the vendor/libtorrent submodule) by
 # rlibtorrent-sys/build.rs (see docs/BUILD.md for Boost and OpenSSL).
 .PHONY: lt-docs help build check test doc fmt fmt-check lint clippy coverage gates generate generate-check parity \
-	parity-check examples run-examples deny doc-coverage bench fuzz-build vendor-subset vendor-subset-check package-check msrv clean
+	parity-check examples run-examples deny doc-coverage bench fuzz-build vendor-subset vendor-subset-check package-check msrv release clean
 
 default: help
 
@@ -111,6 +111,10 @@ bench: ## Criterion benchmarks
 
 fuzz-build: ## Build the cargo-fuzz targets (needs nightly and cargo-fuzz)
 	cd rlibtorrent/fuzz && $(CARGO) +nightly fuzz build
+
+release: ## Plan the release of VERSION on every channel; GO=1 does the steps that are left (tools/release.py)
+	@test -n "$(VERSION)" || (echo "usage: make release VERSION=0.3.0 [GO=1]"; exit 2)
+	JLIBTORRENT=$(JLIBTORRENT) python3 tools/release.py --version $(VERSION) $(if $(GO),--go) $(if $(CARD),--card)
 
 clean: ## Remove build artifacts (the libtorrent build is inside target/)
 	$(CARGO) clean
