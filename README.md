@@ -26,8 +26,8 @@ In production for [FrostWire CLI](https://github.com/frostwire/frostwire/blob/ma
   rlibtorrent type to the jlibtorrent class it mirrors.
 - Proven over loopback in tests (two sessions in one process, no internet).
 
-Version 0.3.0 has libtorrent `a6e765b6d` with 38 numbered security fixes, and refuses bad arguments that used to reach
-libtorrent unchecked; see the [CHANGELOG](CHANGELOG.md).
+Version 0.3.1 keeps downloads running after a magnet fetch ends, and its paused torrents refuse WebRTC peers. Coming from
+0.2? Version 0.3.0 brought 38 numbered security fixes and refuses bad arguments; see the [CHANGELOG](CHANGELOG.md).
 
 ## JLibtorrent Parity
 
