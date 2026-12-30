@@ -200,8 +200,7 @@ fn test_session_state_round_trip_keeps_settings_and_dht_toggles() {
         assert!(!s.is_dht_running());
 
         // Toggle DHT on then off dynamically.
-        let mut on = SettingsPack::new();
-        on.clear();
+        let mut on = SettingsPack::empty();
         on.set_bool(settings::bools::ENABLE_DHT, true).unwrap();
         s.apply_settings(&on).unwrap();
         let deadline = Instant::now() + Duration::from_secs(5);
@@ -210,8 +209,7 @@ fn test_session_state_round_trip_keeps_settings_and_dht_toggles() {
         }
         assert!(s.is_dht_running());
 
-        let mut off = SettingsPack::new();
-        off.clear();
+        let mut off = SettingsPack::empty();
         off.set_bool(settings::bools::ENABLE_DHT, false).unwrap();
         s.apply_settings(&off).unwrap();
         let deadline = Instant::now() + Duration::from_secs(5);

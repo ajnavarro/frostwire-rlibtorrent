@@ -164,7 +164,8 @@ AddTorrentParams#urlSeeds	ported	rlibtorrent::AddTorrentParams::url_seeds / add_
 AddTorrentParams#writeResumeData	ported	rlibtorrent::AddTorrentParams::write_resume_data
 AddTorrentParams#swig	n/a	SWIG wrapper plumbing: Rust owns the native object directly
 AddTorrentParams	ported	rlibtorrent::AddTorrentParams
-SettingsPack#SettingsPack	ported	rlibtorrent::SettingsPack::new
+SettingsPack#SettingsPack()	ported	rlibtorrent::SettingsPack::empty
+SettingsPack#SettingsPack(settings_pack)	ported	rlibtorrent::SettingsPack::new
 SettingsPack#getBoolean	ported	rlibtorrent::SettingsPack::get_bool
 SettingsPack#getInteger	ported	rlibtorrent::SettingsPack::get_int
 SettingsPack#getString	ported	rlibtorrent::SettingsPack::get_str

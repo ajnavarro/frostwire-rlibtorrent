@@ -1,8 +1,8 @@
 //! Session settings: [`SettingsPack`], the equivalent of jlibtorrent's `SettingsPack`.
 //!
-//! A [`SettingsPack`] holds the settings you want to change; everything not set keeps libtorrent's
-//! default. Settings are addressed by name, with generated constants in [`strings`], [`ints`] and
-//! [`bools`] so a typo is a compile error instead of a runtime one:
+//! Start a session with [`SettingsPack::new`], which holds libtorrent's defaults.
+//! Use [`SettingsPack::empty`] to change only selected settings on a running session.
+//! The generated names in [`strings`], [`ints`] and [`bools`] catch typos at compile time.
 //!
 //! ```
 //! use rlibtorrent::{settings, SettingsPack};
@@ -100,9 +100,20 @@ unsafe impl Send for SettingsPack {}
 unsafe impl Sync for SettingsPack {}
 
 impl SettingsPack {
-    /// libtorrent's default settings.
+    /// Creates a pack with libtorrent's defaults for starting a session.
+    ///
+    /// It holds every integer and boolean default and every nonempty string default.
+    /// For partial updates, use [`Self::empty`].
     pub fn new() -> Self {
         Self::preset(0)
+    }
+
+    /// Creates a pack with no values. Only settings you add will change when you
+    /// call [`Session::apply_settings`](crate::Session::apply_settings).
+    pub fn empty() -> Self {
+        let mut pack = Self::new();
+        pack.clear();
+        pack
     }
 
     /// The `min_memory_usage` preset: small caches, few connections.
@@ -195,8 +206,7 @@ impl SettingsPack {
         self.has(bools::ALLOW_I2P_MIXED).unwrap_or(false)
     }
 
-    /// True when this pack holds a value for the setting (the defaults pack from [`SettingsPack::new`]
-    /// holds all of them).
+    /// True when this pack holds a value for the setting.
     pub fn has(&self, name: &str) -> Result<bool> {
         let n = cstring(name)?;
         // SAFETY: raw is live; n is a valid C string.

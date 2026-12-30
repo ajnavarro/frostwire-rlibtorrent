@@ -46,8 +46,9 @@
 //! [`TorrentHandle::prioritize_files`], `SessionManager.dhtGetItem` is `Session::dht_get_immutable`), with these
 //! differences: getters and setters that share a name in Java (`savePath()` / `savePath(String)`) are `save_path()`
 //! and `set_save_path()`; overloads become distinct names or optional arguments; the settings getters and setters
-//! of `SessionManager` (`downloadRateLimit`, `maxConnections`, ...) go through [`SettingsPack`] and
-//! [`Session::apply_settings`]; Java `File` is [`std::path::Path`]; Java listeners are traits. Every public
+//! of `SessionManager` (`downloadRateLimit`, `maxConnections`, ...) go through [`SettingsPack`].
+//! For a partial change, set values on [`SettingsPack::empty`] and call [`Session::apply_settings`].
+//! Java `File` is [`std::path::Path`]; Java listeners are traits. Every public
 //! jlibtorrent method is listed with its Rust equivalent, or the reason there is none, in `docs/PARITY.md`.
 //!
 //! ## Documentation from libtorrent

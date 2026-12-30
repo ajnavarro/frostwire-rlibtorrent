@@ -324,8 +324,7 @@ fn test_peer_fingerprint_helper_and_session_settings() {
         fp
     );
 
-    let mut sparse = SettingsPack::new();
-    sparse.clear();
+    let mut sparse = SettingsPack::empty();
     sparse
         .set_str(settings::strings::LISTEN_INTERFACES, "127.0.0.1:0")
         .unwrap();

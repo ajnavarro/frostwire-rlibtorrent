@@ -608,7 +608,7 @@ every named Rust item and Rust `#[test]` function exists and every `n/a` carries
 | `wrapper.SessionStats.uploadRate()` | class | ported | rlibtorrent::SessionStats::upload_rate |
 | `wrapper.SettingsPack` | class | ported | rlibtorrent::SettingsPack |
 | `wrapper.SettingsPack.DEFAULT_WEBTORRENT_STUN_SERVER` | class | ported | rlibtorrent::settings::DEFAULT_WEBTORRENT_STUN_SERVER |
-| `wrapper.SettingsPack.SettingsPack()` | class | ported | rlibtorrent::SettingsPack::new |
+| `wrapper.SettingsPack.SettingsPack()` | class | ported | rlibtorrent::SettingsPack::empty |
 | `wrapper.SettingsPack.SettingsPack(settings_pack)` | class | ported | rlibtorrent::SettingsPack::new |
 | `wrapper.SettingsPack.activeChecking()` | class | ported | rlibtorrent::SettingsPack::set_int with settings::ints::ACTIVE_CHECKING |
 | `wrapper.SettingsPack.activeChecking(int)` | class | ported | rlibtorrent::SettingsPack::set_int with settings::ints::ACTIVE_CHECKING |

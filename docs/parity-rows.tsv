@@ -577,7 +577,7 @@ wrapper.SessionStats.totalUpload()	class	member	ported	rlibtorrent::SessionStats
 wrapper.SessionStats.uploadRate()	class	member	ported	rlibtorrent::SessionStats::upload_rate
 wrapper.SettingsPack	class	type	ported	rlibtorrent::SettingsPack
 wrapper.SettingsPack.DEFAULT_WEBTORRENT_STUN_SERVER	class	member	ported	rlibtorrent::settings::DEFAULT_WEBTORRENT_STUN_SERVER
-wrapper.SettingsPack.SettingsPack()	class	member	ported	rlibtorrent::SettingsPack::new
+wrapper.SettingsPack.SettingsPack()	class	member	ported	rlibtorrent::SettingsPack::empty
 wrapper.SettingsPack.SettingsPack(settings_pack)	class	member	ported	rlibtorrent::SettingsPack::new
 wrapper.SettingsPack.activeChecking()	class	member	ported	rlibtorrent::SettingsPack::set_int with settings::ints::ACTIVE_CHECKING
 wrapper.SettingsPack.activeChecking(int)	class	member	ported	rlibtorrent::SettingsPack::set_int with settings::ints::ACTIVE_CHECKING

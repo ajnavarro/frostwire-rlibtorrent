@@ -160,8 +160,10 @@ impl Session {
         .map(|raw| Session { raw })
     }
 
-    /// Restores a session from bytes produced by [`Session::save_state`]. `overrides`, when given, replaces
-    /// the saved settings.
+    /// Restores a session from bytes produced by [`Session::save_state`].
+    ///
+    /// Passing `Some(pack)` replaces all saved settings without merging them.
+    /// Missing settings take libtorrent's defaults.
     pub fn from_state(state: &[u8], overrides: Option<&SettingsPack>) -> Result<Self> {
         let o = overrides.map_or(std::ptr::null(), SettingsPack::as_ptr);
         // SAFETY: state is a valid slice; o is null or a live pack, for the call.
@@ -169,7 +171,23 @@ impl Session {
             .map(|raw| Session { raw })
     }
 
-    /// Applies new settings to the running session.
+    /// Applies every value in the pack to the running session.
+    ///
+    /// Start with [`SettingsPack::empty`] for a partial change. Applying a pack from
+    /// [`SettingsPack::new`] can reset unrelated settings to their defaults.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rlibtorrent::{settings::ints::UPLOAD_RATE_LIMIT, SettingsPack};
+    ///
+    /// # fn limit_upload(session: &rlibtorrent::Session) -> rlibtorrent::Result<()> {
+    /// let mut changes = SettingsPack::empty();
+    /// changes.set_int(UPLOAD_RATE_LIMIT, 222_000)?;
+    /// session.apply_settings(&changes)?;
+    /// # Ok(())
+    /// # }
+    /// ```
     ///
     /// <!-- libtorrent:session_handle::apply_settings -->
     /// Applies the settings specified by the settings_pack `s`. This is an asynchronous operation that will return immediately and actually apply the settings to the main thread of libtorrent some time later.

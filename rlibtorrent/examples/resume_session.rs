@@ -41,8 +41,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let session = Session::from_state(&std::fs::read(&state_file)?, None)?;
     // Change only what must differ this run: a pack with one value touches nothing else. Here the listen
     // interface is set again, which a program usually chooses on every start.
-    let mut changes = SettingsPack::new();
-    changes.clear();
+    let mut changes = SettingsPack::empty();
     changes.set_str(settings::strings::LISTEN_INTERFACES, "127.0.0.1:0")?;
     session.apply_settings(&changes)?;
     let restored = session.settings()?;

@@ -359,8 +359,7 @@ impl SessionManager {
 
     /// Sets `max_peerlist_size`.
     pub fn set_max_peers(&self, limit: i64) -> Result<()> {
-        let mut pack = SettingsPack::new();
-        pack.clear();
+        let mut pack = SettingsPack::empty();
         pack.set_int(crate::settings::ints::MAX_PEERLIST_SIZE, limit)?;
         self.session.apply_settings(&pack)
     }

@@ -1,7 +1,46 @@
 //! Settings: generated names agree with libtorrent, typed accessors, presets, errors.
 
-use rlibtorrent::settings::{self, kind_of, names_of, SettingKind};
+mod common;
+
+use rlibtorrent::settings::{
+    self,
+    bools::ENABLE_DHT,
+    ints::{DOWNLOAD_RATE_LIMIT, UPLOAD_RATE_LIMIT},
+    kind_of, names_of, SettingKind,
+};
 use rlibtorrent::{Error, SettingsPack};
+
+#[test]
+fn test_empty_and_default_settings_presence() {
+    let empty = SettingsPack::empty();
+    let defaults = SettingsPack::new();
+    for name in [UPLOAD_RATE_LIMIT, DOWNLOAD_RATE_LIMIT, ENABLE_DHT] {
+        assert!(!empty.has(name).unwrap(), "{name}");
+        assert!(defaults.has(name).unwrap(), "{name}");
+    }
+}
+
+#[test]
+fn test_partial_settings_update() -> rlibtorrent::Result<()> {
+    let mut initial = common::loopback_settings();
+    initial.set_int(DOWNLOAD_RATE_LIMIT, 111_000)?;
+    let session = rlibtorrent::Session::new(&initial)?;
+
+    let mut update = SettingsPack::empty();
+    update.set_int(UPLOAD_RATE_LIMIT, 222_000)?;
+    session.apply_settings(&update)?;
+
+    let current = session.settings()?;
+    assert_eq!(current.get_int(UPLOAD_RATE_LIMIT)?, 222_000);
+    assert_eq!(
+        (
+            current.get_int(DOWNLOAD_RATE_LIMIT)?,
+            current.get_bool(ENABLE_DHT)?
+        ),
+        (111_000, false)
+    );
+    Ok(())
+}
 
 #[test]
 fn test_every_generated_constant_names_a_real_setting_of_the_right_kind() {

@@ -133,8 +133,7 @@ fn test_session_settings_at_start_and_update() {
         applied.get_str(strings::USER_AGENT).unwrap(),
         "FrostWire/test"
     );
-    let mut update = SettingsPack::new();
-    update.clear();
+    let mut update = SettingsPack::empty();
     update.set_int(ints::UPLOAD_RATE_LIMIT, 222_000).unwrap();
     s.apply_settings(&update).unwrap();
     let changed = s.settings().unwrap();
