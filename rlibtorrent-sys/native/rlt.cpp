@@ -1,7 +1,7 @@
 // rlt: the C ABI shim between rlibtorrent and libtorrent. See rlt.h for the conventions.
 // MIT, Copyright FrostWire, LLC. libtorrent itself is BSD-3-Clause (vendor/libtorrent/LICENSE).
 
-#include "rlt.h"
+#include "rlt.hpp"
 
 #include <boost/version.hpp>
 #include <openssl/opensslv.h>
@@ -78,6 +78,17 @@ struct rlt_session {
     lt::peer_class_type_filter peer_class_type_filter;
     explicit rlt_session(lt::session&& x) : s(std::move(x)) {}
 };
+
+namespace rlt {
+
+rlt_session* new_session(lt::session_params params) { return new rlt_session(lt::session(std::move(params))); }
+lt::session& native(rlt_session& s) { return s.s; }
+lt::torrent_handle const& native(rlt_torrent const& t) { return t.h; }
+lt::settings_pack const& native(rlt_settings const& s) { return s.p; }
+lt::add_torrent_params const& native(rlt_atp const& p) { return p.p; }
+lt::add_torrent_params& native(rlt_atp& p) { return p.p; }
+
+} // namespace rlt
 
 namespace {
 
@@ -924,7 +935,7 @@ rlt_session* rlt_session_new(const rlt_settings* s)
 {
     RLT_TRY
     lt::session_params params = s != nullptr ? lt::session_params(s->p) : lt::session_params();
-    return new rlt_session(lt::session(std::move(params)));
+    return rlt::new_session(std::move(params));
     RLT_CATCH(nullptr)
 }
 rlt_session* rlt_session_new_from_state(const uint8_t* state, size_t len, const rlt_settings* s)
@@ -933,7 +944,7 @@ rlt_session* rlt_session_new_from_state(const uint8_t* state, size_t len, const 
     lt::session_params params = lt::read_session_params(
         lt::span<char const>(reinterpret_cast<char const*>(state), static_cast<std::ptrdiff_t>(len)));
     if (s != nullptr) params.settings = s->p;
-    return new rlt_session(lt::session(std::move(params)));
+    return rlt::new_session(std::move(params));
     RLT_CATCH(nullptr)
 }
 void rlt_session_free(rlt_session* s) { delete s; }

@@ -25,3 +25,10 @@ target_include_directories(rlt PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(rlt PUBLIC torrent-rasterbar)
 set(RLT_LT_REVISION "unknown" CACHE STRING "git revision of the libtorrent sources")
 target_compile_definitions(rlt PRIVATE RLT_LT_REVISION="${RLT_LT_REVISION}")
+
+# What other C++ needs to use the same headers, for the metadata that build.rs emits. One file per configuration,
+# because some definitions depend on it.
+file(GENERATE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/rlt-include-$<CONFIG>.txt
+    CONTENT "$<REMOVE_DUPLICATES:$<TARGET_PROPERTY:rlt,INTERFACE_INCLUDE_DIRECTORIES>>")
+file(GENERATE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/rlt-defines-$<CONFIG>.txt
+    CONTENT "$<TARGET_PROPERTY:rlt,INTERFACE_COMPILE_DEFINITIONS>")

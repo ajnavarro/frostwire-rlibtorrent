@@ -1,0 +1,17 @@
+[package]
+name = "rlibtorrent-native-example"
+description = "A crate with C++ of its own on the libtorrent of frostwire-rlibtorrent-sys (example and test, not published)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+# A direct dependency: Cargo gives the metadata of a `links` crate only to the crates that name it.
+rlibtorrent-sys = { package = "frostwire-rlibtorrent-sys", path = "../rlibtorrent-sys", version = "0.3.1" }
+
+[build-dependencies]
+cc = "1"

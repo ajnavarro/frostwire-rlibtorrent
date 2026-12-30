@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["rlibtorrent-sys", "rlibtorrent"]
+members = ["rlibtorrent-sys", "rlibtorrent", "native-example"]
 exclude = ["rlibtorrent/fuzz"]
 
 [workspace.package]

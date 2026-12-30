@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+* Crates can add C++ of their own (a disk backend, plugins, any libtorrent function) to the libtorrent that
+  `frostwire-rlibtorrent-sys` builds: `rlt.hpp` gives the objects behind the handles and starts sessions from
+  `session_params`, and the build metadata `DEP_RLT_INCLUDE` and `DEP_RLT_DEFINES` say how to compile. See
+  `native-example/` and "C++ of your own" in `docs/BUILD.md`.
+
 ## 0.3.1 (2026-12-30), magnet downloads keep going, and paused means paused
 
 * Paused torrents now refuse WebRTC peers. This security fix (ANT-2026-IWOSN175) applies only to the `webtorrent` feature.

@@ -101,6 +101,7 @@ fn main() {
 
     for f in [
         "rlt.h",
+        "rlt.hpp",
         "rlt.cpp",
         "rlt_alert_names.inc",
         "rlt_alert_fields.inc",
@@ -184,6 +185,12 @@ fn main() {
     };
     for dir in ["", "libtorrent", "libtorrent/deps/try_signal"] {
         link_search(dir);
+    }
+    // For the build script of a crate with C++ of its own: DEP_RLT_INCLUDE and DEP_RLT_DEFINES (docs/BUILD.md). A
+    // tree in RLT_PREBUILT_DIR may be older than these files.
+    for key in ["include", "defines"] {
+        let list = fs::read_to_string(build.join(format!("rlt-{key}-Release.txt")));
+        println!("cargo:{key}={}", list.unwrap_or_default().trim());
     }
     println!("cargo:rustc-link-lib=static=rlt");
     println!("cargo:rustc-link-lib=static=torrent-rasterbar");

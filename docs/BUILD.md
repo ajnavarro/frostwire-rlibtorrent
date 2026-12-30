@@ -61,6 +61,30 @@ Linking: the libraries are static (`rlt`, `torrent-rasterbar`, optionally `try_s
 CMake found it (shared on macOS and Linux by default, static `libssl.lib`/`libcrypto.lib` with the vcpkg triplet above); the C++ standard library is `c++` on macOS and
 `stdc++` elsewhere; macOS also links the `SystemConfiguration`, `CoreFoundation` and `Security` frameworks.
 
+## C++ of your own
+
+libtorrent offers some things only to C++: a disk backend (`disk_interface`), plugins (`plugin`,
+`torrent_plugin`, `peer_plugin`), and functions the shim has no entry for. A crate that needs one can compile its
+own C++ against the same libtorrent, without a copy of it:
+
+1. Depend on `frostwire-rlibtorrent-sys` directly. It declares `links = "rlt"`, so Cargo gives its metadata to the
+   build scripts of the crates that name it.
+2. In `build.rs`, compile with C++17 and these two lists, whose items are separated by `;` on every platform:
+
+   | Variable | Content |
+   |---|---|
+   | `DEP_RLT_INCLUDE` | directories of `rlt.hpp`, libtorrent, Boost and OpenSSL |
+   | `DEP_RLT_DEFINES` | the definitions libtorrent was built with, `NAME` or `NAME=value` |
+
+   The definitions are not optional: they change the layout of libtorrent's classes.
+3. Include `rlt.hpp`. `rlt::native` gives the libtorrent object behind a handle, and `rlt::new_session` starts a
+   session from an `lt::session_params`, where the disk backend and the session plugins go. To restore a session,
+   start from `lt::read_session_params`.
+
+`native-example/` does all of it and is tested by `make test`. With `RLT_PREBUILT_DIR` the lists come from the
+prebuilt tree, which must be a Release build. libtorrent's C++ API is not stable: expect to adapt this code when the
+pinned revision moves.
+
 ## Pinned libtorrent
 
 `vendor/libtorrent` is pinned to `172aa2eec` (libtorrent 2.1.3 plus fixes, RC_2_1 of 2026-12-29), a few days

@@ -43,6 +43,9 @@ A hand-written C ABI costs us a few thousand lines of C++ that mirror what SWIG 
 the dependency list at zero Rust crates, makes ownership explicit at every call, and the unsafe surface is
 exactly the declarations in `rlibtorrent-sys`.
 
+What only makes sense in C++ (a disk backend, a plugin) is not flattened into the C ABI. `native/rlt.hpp` gives the
+libtorrent objects behind the handles to C++ of other crates instead; see "C++ of your own" in BUILD.md.
+
 ## Build
 
 `rlibtorrent-sys/build.rs` drives CMake directly with `std::process::Command` (no `cmake` or `cc` crate):

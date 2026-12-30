@@ -65,7 +65,7 @@ vendor-subset-check: ## Fail when the bundled libtorrent subset differs from the
 	tools/vendor_subset_check.sh
 
 package-check: ## Package both crates and build them from the tarballs (what crates.io users get; never publishes)
-	$(CARGO) package --workspace --allow-dirty
+	$(CARGO) package --workspace --exclude rlibtorrent-native-example --allow-dirty
 
 parity: ## Regenerate docs/PARITY.md and README parity badge/report from jlibtorrent (JLIBTORRENT=<checkout>)
 	python3 tools/gen_parity.py --jlibtorrent $(JLIBTORRENT)
@@ -95,7 +95,7 @@ run-examples: ## Run the offline examples (loopback only)
 msrv: ## Type-check the libraries with the oldest Rust that Cargo.toml promises (needs that toolchain)
 	mkdir -p target/msrv/no-libtorrent
 	RLT_PREBUILT_DIR=$(CURDIR)/target/msrv/no-libtorrent CARGO_TARGET_DIR=target/msrv \
-		$(CARGO) +$(MSRV) check --workspace --lib --locked
+		$(CARGO) +$(MSRV) check -p frostwire-rlibtorrent -p frostwire-rlibtorrent-sys --lib --locked
 
 deny: ## Check dependencies against deny.toml (advisories, licenses, bans, sources); needs cargo-deny
 	cargo deny --locked check
