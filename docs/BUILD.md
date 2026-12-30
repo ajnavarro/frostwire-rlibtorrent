@@ -31,7 +31,7 @@ RLT_LIBTORRENT_DIR="$PWD/vendor/libtorrent" cargo test --locked --features webto
 | Boost headers (>= 1.7x) | libtorrent 2.1 is header-only against Boost (Asio, Beast, etc.) | system package or `BOOST_ROOT` |
 | OpenSSL development files (1.1.1 or 3.x) | TLS for HTTPS trackers, SSL torrents, hashing | system package or `OPENSSL_ROOT_DIR` |
 | Python 3 | only for the generators in `tools/` (`make generate`, `make parity`) | not needed to build |
-| Ruby | standard YAML parser for the workflow tests in `make generate-check` |
+| Ruby | standard YAML parser only for the workflow tests in `make generate-check` | not needed to build |
 
 Per platform:
 

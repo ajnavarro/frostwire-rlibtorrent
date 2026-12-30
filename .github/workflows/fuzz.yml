@@ -22,7 +22,7 @@ jobs:
           git -C vendor/libtorrent submodule update --init deps/try_signal
       - name: Build dependencies
         run: sudo apt-get update && sudo apt-get install -y cmake libboost-dev libssl-dev
-      - uses: dtolnay/rust-toolchain@nightly
+      - run: bash .github/install-rust.sh nightly
       - run: cargo install cargo-fuzz --locked
       - name: Build every target; run each for a fixed time (60 s on push, 5 min on schedule)
         working-directory: rlibtorrent/fuzz

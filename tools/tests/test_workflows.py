@@ -1,5 +1,6 @@
-"""Check GitHub Actions token permissions."""
+"""Check GitHub Actions token permissions and third-party action references."""
 import json
+import re
 import subprocess
 import unittest
 from pathlib import Path
@@ -47,3 +48,26 @@ class WorkflowPermissionsTest(unittest.TestCase):
         self.assertEqual(["test uses write-all"], list(_permission_errors(workflow)))
         workflow["permissions"] = "write-all"
         self.assertIn("workflow uses write-all", list(_permission_errors(workflow)))
+
+
+def _unpinned_actions(workflow):
+    for job in workflow["jobs"].values():
+        for step in [job, *job.get("steps", [])]:
+            action = step.get("uses")
+            if not action or action.startswith(("actions/", "./")):
+                continue
+            if not re.fullmatch(r"[^@]+@[0-9a-fA-F]{40}", action):
+                yield action
+
+
+class WorkflowActionsTest(unittest.TestCase):
+    def test_third_party_actions_are_pinned(self):
+        for name, workflow in _workflows():
+            with self.subTest(workflow=name):
+                self.assertEqual([], list(_unpinned_actions(workflow)), "unpinned third-party actions")
+
+    def test_action_references(self):
+        bad = ["other/tool@v2", "other/tool@abcdef", "other/tool@" + "z" * 40]
+        good = ["actions/checkout@v7", "./local", "other/tool@" + "a" * 40]
+        steps = [{"uses": ref} for ref in good + bad]
+        self.assertEqual(bad, list(_unpinned_actions({"jobs": {"build": {"steps": steps}}})))
