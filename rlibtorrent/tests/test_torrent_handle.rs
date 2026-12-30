@@ -198,6 +198,8 @@ fn test_removed_torrent_handles_fail_cleanly_and_threads_can_share_handles() {
     wait_until_invalid(&h);
     assert!(matches!(h.pause(), Err(Error::InvalidHandle)));
     assert!(matches!(h.trackers(), Err(Error::InvalidHandle)));
+    assert!(matches!(h.announce_entries(), Err(Error::InvalidHandle)));
+    assert!(matches!(h.url_seeds(), Err(Error::InvalidHandle)));
     assert!(matches!(h.info_hash(), Err(Error::InvalidHandle)));
     assert!(!format!("{h:?}").is_empty());
 }
@@ -472,4 +474,74 @@ fn test_prioritize_pieces_needs_metadata() {
     p.set_save_path(dir.path().to_str().unwrap()).unwrap();
     let h = s.add_torrent(&p).unwrap();
     assert!(h.prioritize_pieces(&[]).is_err());
+}
+
+fn assert_tracker_snapshots(read: impl Fn(&rlibtorrent::TorrentHandle) -> Vec<Tracker>) {
+    let (_d, _s, h, _t) = setup();
+    h.pause().unwrap();
+    assert!(read(&h).is_empty());
+    let tracker = |tier| Tracker {
+        url: format!("http://127.0.0.1/{tier}"),
+        tier,
+    };
+    let short = [tracker(1), tracker(2)];
+    let long = [tracker(3), tracker(4), tracker(5)];
+    h.replace_trackers(&short).unwrap();
+    let start = std::sync::Barrier::new(2);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            start.wait();
+            for _ in 0..500 {
+                for list in [long.as_slice(), short.as_slice()] {
+                    h.replace_trackers(list).unwrap();
+                    // Flush the asynchronous replacement before posting the next one.
+                    h.flags().unwrap();
+                }
+            }
+        });
+        start.wait();
+        for _ in 0..500 {
+            let list = read(&h);
+            assert!(
+                list == short || list == long,
+                "mixed tracker list: {list:?}"
+            );
+        }
+    });
+}
+
+/// A tracker read sees one complete replacement, including its tiers.
+#[test]
+fn trackers_snapshot_during_replacement() {
+    assert_tracker_snapshots(|h| h.trackers().unwrap());
+}
+
+/// Announce entries all belong to the same tracker list.
+#[test]
+fn announce_entries_snapshot_during_replacement() {
+    assert_tracker_snapshots(|h| {
+        h.announce_entries()
+            .unwrap()
+            .into_iter()
+            .map(|e| Tracker {
+                url: e.url,
+                tier: e.tier,
+            })
+            .collect()
+    });
+}
+
+/// Web seed reads include every attached URL.
+#[test]
+fn url_seeds_snapshot() {
+    let (_d, _s, h, _t) = setup();
+    let seeds = [
+        "http://127.0.0.1/a/",
+        "http://127.0.0.1/b/",
+        "http://127.0.0.1/c/",
+    ];
+    for url in seeds {
+        h.add_url_seed(url).unwrap();
+    }
+    assert_eq!(h.url_seeds().unwrap(), seeds);
 }

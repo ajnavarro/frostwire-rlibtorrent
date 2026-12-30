@@ -5,7 +5,7 @@
 use criterion::{criterion_group, criterion_main, Criterion};
 use rlibtorrent::{
     settings, AddTorrentParams, AlertCategory, AlertKind, CreateTorrent, Entry, Session,
-    SettingsPack,
+    SettingsPack, Tracker,
 };
 use std::time::Duration;
 
@@ -109,6 +109,24 @@ fn benches(c: &mut Criterion) {
             }
         })
     });
+    handle.pause().unwrap();
+    let trackers: Vec<_> = (0..200)
+        .map(|i| Tracker {
+            url: format!("http://127.0.0.1/{i}/announce"),
+            tier: i,
+        })
+        .collect();
+    handle.replace_trackers(&trackers).unwrap();
+    assert_eq!(handle.trackers().unwrap(), trackers);
+    let mut group = c.benchmark_group("trackers_200");
+    group.throughput(criterion::Throughput::Elements(trackers.len() as u64));
+    group.bench_function("trackers", |b| {
+        b.iter(|| std::hint::black_box(handle.trackers().unwrap()))
+    });
+    group.bench_function("announce_entries", |b| {
+        b.iter(|| std::hint::black_box(handle.announce_entries().unwrap()))
+    });
+    group.finish();
     drop((session, handle));
     let _ = std::fs::remove_dir_all(dir);
 }

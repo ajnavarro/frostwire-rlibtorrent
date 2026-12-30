@@ -314,6 +314,7 @@ rlt_tinfo* rlt_torrent_tinfo_with_hashes(const rlt_torrent* t);
 int rlt_torrent_connect_peer(const rlt_torrent* t, const char* host, int32_t port, uint8_t flags, uint8_t source);
 int rlt_torrent_add_tracker(const rlt_torrent* t, const char* url, int32_t tier);
 int rlt_torrent_replace_trackers(const rlt_torrent* t, const char* const* urls, const int32_t* tiers, size_t n);
+/* Keep the indexed tracker, tracker info and URL seed getters for 0.3.x callers until 0.4.0. */
 int32_t rlt_torrent_num_trackers(const rlt_torrent* t);
 char* rlt_torrent_tracker_url(const rlt_torrent* t, int32_t i);
 int32_t rlt_torrent_tracker_tier(const rlt_torrent* t, int32_t i);
@@ -467,6 +468,10 @@ int rlt_ed25519_verify(const uint8_t* sig64, const uint8_t* msg, size_t len, con
 int rlt_torrent_prioritize_pieces(const rlt_torrent* t, const uint8_t* prios, size_t n);
 rlt_bytes rlt_torrent_piece_priorities(const rlt_torrent* t);
 int rlt_torrent_file_priority(const rlt_torrent* t, int32_t file);
+/** One snapshot of the web seed URLs. Empty lists return null and zero. */
+int rlt_torrent_url_seeds(const rlt_torrent* t, char*** out, size_t* n);
+/** Release the array and strings returned by rlt_torrent_url_seeds. */
+void rlt_url_seeds_free(char** seeds, size_t n);
 size_t rlt_torrent_num_url_seeds(const rlt_torrent* t);
 char* rlt_torrent_url_seed(const rlt_torrent* t, size_t i);
 /** Maps a torrent byte range to files: fills up to cap triples (file, offset, size); returns the count. */
@@ -545,6 +550,10 @@ typedef struct rlt_tracker_info {
     size_t n_endpoints;
 } rlt_tracker_info;
 
+/** One snapshot of the trackers and their announce state. Empty lists return null and zero. */
+int rlt_torrent_trackers(const rlt_torrent* t, rlt_tracker_info** out, size_t* n);
+/** Release the array and nested data returned by rlt_torrent_trackers. */
+void rlt_trackers_free(rlt_tracker_info* trackers, size_t n);
 /** Full announce_entry of tracker i; release with rlt_tracker_info_clear. */
 int rlt_torrent_tracker_info(const rlt_torrent* t, int32_t i, rlt_tracker_info* out);
 void rlt_tracker_info_clear(rlt_tracker_info* t);

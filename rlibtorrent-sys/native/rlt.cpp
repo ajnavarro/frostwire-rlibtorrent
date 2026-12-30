@@ -1980,31 +1980,30 @@ int64_t secs_from_now(lt::time_point32 t)
     return std::chrono::duration_cast<std::chrono::seconds>(t - lt::clock_type::now()).count();
 }
 
-} // namespace
-
-extern "C" {
-
-int rlt_torrent_tracker_info(const rlt_torrent* t, int32_t i, rlt_tracker_info* out)
+char* copy_list_string(std::string const& s)
 {
-    RLT_TRY
-    auto const trackers = t->h.trackers();
-    if (i < 0 || static_cast<size_t>(i) >= trackers.size()) { set_error("tracker index out of range"); return -1; }
-    auto const& e = trackers[static_cast<size_t>(i)];
+    auto* copy = dup_str(s);
+    if (!copy) throw std::bad_alloc();
+    return copy;
+}
+
+void fill_tracker_info(lt::announce_entry const& e, rlt_tracker_info* out)
+{
     std::memset(out, 0, sizeof(*out));
-    out->url = dup_str(e.url);
-    out->tracker_id = dup_str(e.trackerid);
+    out->url = copy_list_string(e.url);
+    out->tracker_id = copy_list_string(e.trackerid);
     out->tier = e.tier;
     out->fail_limit = e.fail_limit;
     out->source = e.source;
     out->verified = e.verified;
-    out->n_endpoints = e.endpoints.size();
     if (!e.endpoints.empty()) {
         out->endpoints = static_cast<rlt_tracker_endpoint*>(std::calloc(e.endpoints.size(), sizeof(rlt_tracker_endpoint)));
-        if (out->endpoints == nullptr) { out->n_endpoints = 0; return 0; }
+        if (out->endpoints == nullptr) throw std::bad_alloc();
+        out->n_endpoints = e.endpoints.size();
         for (size_t k = 0; k < e.endpoints.size(); ++k) {
             auto const& ep = e.endpoints[k];
             auto& o = out->endpoints[k];
-            o.local_ip = dup_str(ep.local_endpoint.address().to_string());
+            o.local_ip = copy_list_string(ep.local_endpoint.address().to_string());
             o.local_port = ep.local_endpoint.port();
             o.enabled = ep.enabled;
             for (int v = 0; v < 2; ++v) {
@@ -2012,7 +2011,7 @@ int rlt_torrent_tracker_info(const rlt_torrent* t, int32_t i, rlt_tracker_info* 
                 o.ih[v].fails = ih.fails;
                 o.ih[v].updating = ih.updating;
                 o.ih[v].is_working = ih.fails == 0;
-                o.ih[v].message = dup_str(ih.message);
+                o.ih[v].message = copy_list_string(ih.message);
                 o.ih[v].last_error = ih.last_error.value();
                 o.ih[v].scrape_complete = ih.scrape_complete;
                 o.ih[v].scrape_incomplete = ih.scrape_incomplete;
@@ -2022,6 +2021,59 @@ int rlt_torrent_tracker_info(const rlt_torrent* t, int32_t i, rlt_tracker_info* 
             }
         }
     }
+}
+
+// Zero-initialized slots let the normal free function clean up a partial copy.
+template <typename List, typename T, typename Copy>
+void copy_list(List const& list, T** out, size_t* n, Copy copy, void (*release)(T*, size_t))
+{
+    auto cleanup = [&](T* p) { release(p, list.size()); };
+    std::unique_ptr<T[], decltype(cleanup)> data(list.empty() ? nullptr : new T[list.size()]{}, cleanup);
+    size_t i = 0;
+    for (auto const& item : list) copy(item, &data[i++]);
+    *out = data.release();
+    *n = list.size();
+}
+
+} // namespace
+
+extern "C" {
+
+int rlt_torrent_url_seeds(const rlt_torrent* t, char*** out, size_t* n)
+{
+    RLT_TRY
+    copy_list(t->h.url_seeds(), out, n,
+        [](std::string const& url, char** p) { *p = copy_list_string(url); }, rlt_url_seeds_free);
+    return 0;
+    RLT_CATCH(-1)
+}
+void rlt_url_seeds_free(char** seeds, size_t n)
+{
+    for (size_t i = 0; i < n; ++i) std::free(seeds[i]);
+    delete[] seeds;
+}
+
+int rlt_torrent_trackers(const rlt_torrent* t, rlt_tracker_info** out, size_t* n)
+{
+    RLT_TRY
+    copy_list(t->h.trackers(), out, n, fill_tracker_info, rlt_trackers_free);
+    return 0;
+    RLT_CATCH(-1)
+}
+void rlt_trackers_free(rlt_tracker_info* trackers, size_t n)
+{
+    for (size_t i = 0; i < n; ++i) rlt_tracker_info_clear(&trackers[i]);
+    delete[] trackers;
+}
+
+int rlt_torrent_tracker_info(const rlt_torrent* t, int32_t i, rlt_tracker_info* out)
+{
+    RLT_TRY
+    auto const trackers = t->h.trackers();
+    if (i < 0 || static_cast<size_t>(i) >= trackers.size()) { set_error("tracker index out of range"); return -1; }
+    std::unique_ptr<rlt_tracker_info, decltype(&rlt_tracker_info_clear)> guard(out, rlt_tracker_info_clear);
+    fill_tracker_info(trackers[static_cast<size_t>(i)], out);
+    guard.release();
     return 0;
     RLT_CATCH(-1)
 }

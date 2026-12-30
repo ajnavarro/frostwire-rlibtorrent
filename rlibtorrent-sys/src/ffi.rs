@@ -405,6 +405,12 @@ extern "C" {
     ) -> c_int;
     pub fn rlt_torrent_piece_priorities(t: *const rlt_torrent) -> rlt_bytes;
     pub fn rlt_torrent_file_priority(t: *const rlt_torrent, file: i32) -> c_int;
+    pub fn rlt_torrent_url_seeds(
+        t: *const rlt_torrent,
+        out: *mut *mut *mut c_char,
+        n: *mut usize,
+    ) -> c_int;
+    pub fn rlt_url_seeds_free(seeds: *mut *mut c_char, n: usize);
     pub fn rlt_torrent_num_url_seeds(t: *const rlt_torrent) -> usize;
     pub fn rlt_torrent_url_seed(t: *const rlt_torrent, i: usize) -> *mut c_char;
     pub fn rlt_tinfo_map_block(
@@ -485,6 +491,12 @@ extern "C" {
         socket_kind: i32,
         class_id: i32,
     ) -> c_int;
+    pub fn rlt_torrent_trackers(
+        t: *const rlt_torrent,
+        out: *mut *mut rlt_tracker_info,
+        n: *mut usize,
+    ) -> c_int;
+    pub fn rlt_trackers_free(trackers: *mut rlt_tracker_info, n: usize);
     pub fn rlt_torrent_tracker_info(
         t: *const rlt_torrent,
         i: i32,

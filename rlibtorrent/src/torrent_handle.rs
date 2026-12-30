@@ -1,7 +1,9 @@
 //! A handle to a torrent inside a session: [`TorrentHandle`], the equivalent of jlibtorrent's `TorrentHandle`.
 
 use crate::error::{Error, Result};
-use crate::ffi_util::{check, check_ptr, cstring, seed_url, take_bytes, take_string, tracker_url};
+use crate::ffi_util::{
+    borrow_string, check, check_ptr, cstring, seed_url, take_bytes, take_string, tracker_url,
+};
 use crate::flags::{PauseFlags, ResumeDataFlags, StatusFlags, TorrentFlags};
 use crate::info_hash::InfoHash;
 use crate::peer_networks::PeerNetworks;
@@ -492,7 +494,7 @@ impl TorrentHandle {
         })
     }
 
-    /// The current trackers.
+    /// A snapshot of the current trackers.
     ///
     /// <!-- libtorrent:torrent_handle::trackers -->
     /// `trackers()` returns the list of trackers for this torrent. The announce entry contains both a string `url` which specify the announce url for the tracker as well as an int `tier`, which is specifies the order in which this tracker is tried. If you want libtorrent to use another list of trackers for this torrent, you can use `replace_trackers()` which takes a list of the same form as the one returned from `trackers()` and will replace it. If you want an immediate effect, you have to call force_reannounce(). See announce_entry.
@@ -503,34 +505,30 @@ impl TorrentHandle {
     ///
     /// The updated set of trackers will be saved in the resume data, and when a torrent is started with resume data, the trackers from the resume data will replace the original ones.
     pub fn trackers(&self) -> Result<Vec<Tracker>> {
-        self.ensure_valid()?;
-        // SAFETY: raw is live; indices stay below the count read just before.
-        unsafe {
-            let n = sys::rlt_torrent_num_trackers(self.raw);
-            Ok((0..n.max(0))
-                .map(|i| Tracker {
-                    url: take_string(sys::rlt_torrent_tracker_url(self.raw, i)),
-                    tier: sys::rlt_torrent_tracker_tier(self.raw, i) as u8,
-                })
-                .collect())
-        }
+        self.map_trackers(|info| Tracker {
+            // SAFETY: the snapshot owns this NUL-terminated URL during the copy.
+            url: unsafe { borrow_string(info.url) },
+            tier: info.tier as u8,
+        })
     }
 
-    /// The trackers with their full announce state (endpoints, failures, scrape data).
+    /// A snapshot of the trackers with their full announce state (endpoints, failures, scrape data).
     pub fn announce_entries(&self) -> Result<Vec<crate::announce::AnnounceEntry>> {
+        // SAFETY: the snapshot owns the entry and its nested data during conversion.
+        self.map_trackers(|info| unsafe { crate::announce::AnnounceEntry::from_raw(info) })
+    }
+
+    fn map_trackers<T>(&self, copy: impl Fn(&sys::rlt_tracker_info) -> T) -> Result<Vec<T>> {
         self.ensure_valid()?;
-        // SAFETY: raw is live; each info is cleared after its copy; indices stay below the count.
+        let mut entries = std::ptr::null_mut();
+        let mut n = 0;
+        // SAFETY: raw is live. On success the shim owns n initialized entries
+        // until we free the array after copying. An empty array is never indexed.
         unsafe {
-            let n = sys::rlt_torrent_num_trackers(self.raw);
-            let mut out = Vec::new();
-            for i in 0..n.max(0) {
-                let mut info: sys::rlt_tracker_info = std::mem::zeroed();
-                if sys::rlt_torrent_tracker_info(self.raw, i, &mut info) == 0 {
-                    out.push(crate::announce::AnnounceEntry::from_raw(&info));
-                    sys::rlt_tracker_info_clear(&mut info);
-                }
-            }
-            Ok(out)
+            check(sys::rlt_torrent_trackers(self.raw, &mut entries, &mut n))?;
+            let result = (0..n).map(|i| copy(&*entries.add(i))).collect();
+            sys::rlt_trackers_free(entries, n);
+            Ok(result)
         }
     }
 
@@ -634,15 +632,18 @@ impl TorrentHandle {
         check(unsafe { sys::rlt_torrent_set_queue_position(self.raw, position) })
     }
 
-    /// The web seed URLs currently attached to the torrent.
+    /// A snapshot of the web seed URLs currently attached to the torrent.
     pub fn url_seeds(&self) -> Result<Vec<String>> {
         self.ensure_valid()?;
-        // SAFETY: raw is live; indices stay below the count read just before.
+        let mut seeds = std::ptr::null_mut();
+        let mut n = 0;
+        // SAFETY: raw is live. The array owns n NUL-terminated strings until
+        // we free it after copying. An empty array is never indexed.
         unsafe {
-            let n = sys::rlt_torrent_num_url_seeds(self.raw);
-            Ok((0..n)
-                .map(|i| take_string(sys::rlt_torrent_url_seed(self.raw, i)))
-                .collect())
+            check(sys::rlt_torrent_url_seeds(self.raw, &mut seeds, &mut n))?;
+            let result = (0..n).map(|i| borrow_string(*seeds.add(i))).collect();
+            sys::rlt_url_seeds_free(seeds, n);
+            Ok(result)
         }
     }
 
