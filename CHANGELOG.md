@@ -3,6 +3,7 @@
 ## Unreleased
 
 * Paused torrents now refuse WebRTC peers. This security fix (ANT-2026-IWOSN175) applies only to the `webtorrent` feature.
+* Downloads started while fetching magnet metadata now keep their chosen folder and continue after the fetch ends.
 * The file progress, file priorities and download queue of a large torrent are decoded much faster, 34 times with
   4,096 files. The time grew with the square of the number of files, and the other alerts waited for it.
 

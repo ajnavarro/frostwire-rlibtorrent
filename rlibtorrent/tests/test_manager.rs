@@ -5,7 +5,8 @@ mod common;
 use common::{bytes, loopback_session, loopback_settings, wait_for_alert, TempDir};
 use rlibtorrent::manager::{AlertListener, SessionManager};
 use rlibtorrent::{
-    AddTorrentParams, Alert, AlertKind, CreateTorrent, Sha1Hash, Sha256Hash, TorrentInfo,
+    AddTorrentParams, Alert, AlertKind, CreateTorrent, Sha1Hash, Sha256Hash, TorrentFlags,
+    TorrentInfo,
 };
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -133,10 +134,8 @@ fn test_every_listener_sees_the_alerts_and_type_filters_apply() {
     mgr.stop();
 }
 
-#[test]
-fn test_fetch_magnet_returns_a_torrent_file_with_the_same_info_hash() {
-    let dir = TempDir::new("mgr-magnet");
-    let (seed_dir, torrent) = payload(&dir);
+fn magnet_seeder(dir: &TempDir) -> (rlibtorrent::Session, TorrentInfo, String) {
+    let (seed_dir, torrent) = payload(dir);
     let info = TorrentInfo::from_bytes(&torrent).unwrap();
     let seeder = loopback_session();
     let mut p = AddTorrentParams::from_bytes(&torrent).unwrap();
@@ -147,8 +146,82 @@ fn test_fetch_magnet_returns_a_torrent_file_with_the_same_info_hash() {
     });
     assert!(ok);
 
-    let mgr = SessionManager::start(&loopback_settings()).unwrap();
     let magnet = format!("magnet:?xt=urn:btih:{}", info.info_hash().to_hex());
+    (seeder, info, magnet)
+}
+
+fn fetch_until_timeout(mgr: &SessionManager, magnet: &str) {
+    let error = mgr
+        .fetch_magnet(magnet, Duration::from_secs(3), &[])
+        .unwrap_err();
+    assert!(error.to_string().contains("timed out"), "{error}");
+}
+
+fn wait_for_fetch(mgr: &SessionManager, params: &AddTorrentParams) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while mgr.find(params.info_hash()).is_none() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "temporary torrent missing"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// A download started during a fetch keeps its folder and can request pieces.
+#[test]
+fn download_survives_magnet_fetch() {
+    let dir = TempDir::new("mgr-download");
+    let mgr = SessionManager::start(&loopback_settings()).unwrap();
+    let magnet = format!("magnet:?xt=urn:btih:{}", "ee".repeat(20));
+    let params = AddTorrentParams::from_magnet(&magnet).unwrap();
+    std::thread::scope(|scope| {
+        let fetch = scope.spawn(|| fetch_until_timeout(&mgr, &magnet));
+        wait_for_fetch(&mgr, &params);
+        let download = mgr.download(&params, dir.path()).unwrap();
+        fetch.join().unwrap();
+        let handle = mgr
+            .find(params.info_hash())
+            .expect("fetch removed the download");
+        assert_eq!(handle, download);
+        assert_eq!(
+            handle.status().unwrap().save_path,
+            dir.path().to_string_lossy()
+        );
+        assert!(!handle.flags().unwrap().contains(TorrentFlags::UPLOAD_MODE));
+    });
+}
+
+/// The last fetch can still receive metadata after the first times out.
+#[test]
+fn overlapping_magnet_fetches_share_the_temporary_torrent() {
+    let dir = TempDir::new("mgr-shared");
+    let (seeder, info, magnet) = magnet_seeder(&dir);
+    let mgr = SessionManager::start(&loopback_settings()).unwrap();
+    let params = AddTorrentParams::from_magnet(&magnet).unwrap();
+    std::thread::scope(|scope| {
+        let first = scope.spawn(|| fetch_until_timeout(&mgr, &magnet));
+        wait_for_fetch(&mgr, &params);
+        let second = scope.spawn(|| mgr.fetch_magnet(&magnet, Duration::from_secs(30), &[]));
+        first.join().unwrap();
+        mgr.find(params.info_hash())
+            .expect("first fetch removed the shared torrent")
+            .connect_peer("127.0.0.1", seeder.listen_port(), 0, 0)
+            .unwrap();
+        let fetched = second.join().unwrap().unwrap();
+        assert_eq!(
+            TorrentInfo::from_bytes(&fetched).unwrap().info_hash(),
+            info.info_hash()
+        );
+        assert!(mgr.session().torrents().is_empty());
+    });
+}
+
+#[test]
+fn test_fetch_magnet_returns_a_torrent_file_with_the_same_info_hash() {
+    let dir = TempDir::new("mgr-magnet");
+    let (seeder, info, magnet) = magnet_seeder(&dir);
+    let mgr = SessionManager::start(&loopback_settings()).unwrap();
     let fetched = mgr
         .fetch_magnet(
             &magnet,

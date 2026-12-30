@@ -37,7 +37,7 @@ use crate::session::Session;
 use crate::settings::SettingsPack;
 use crate::stats;
 use crate::torrent_handle::TorrentHandle;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
@@ -159,9 +159,17 @@ fn plock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+struct TemporaryTorrent {
+    handle: TorrentHandle,
+    dir: PathBuf,
+    users: usize,
+}
+
 /// A session with an alert dispatcher thread, listeners, torrent conveniences and statistics.
 pub struct SessionManager {
     session: Arc<Session>,
+    // Serializes registration, replacement and cleanup. Never held across a metadata wait.
+    temporary: Mutex<Vec<TemporaryTorrent>>,
     listeners: Arc<Listeners>,
     stop: Arc<AtomicBool>,
     counters: Arc<Counters>,
@@ -218,6 +226,7 @@ impl SessionManager {
             idx,
         )?;
         Ok(SessionManager {
+            temporary: Mutex::new(Vec::new()),
             session,
             listeners,
             stop,
@@ -373,109 +382,141 @@ impl SessionManager {
     ) -> Result<TorrentHandle> {
         let mut p = params.clone();
         p.set_save_path(&save_dir.as_ref().to_string_lossy())?;
+        let mut temporary = plock(&self.temporary);
+        if let Some(i) = self
+            .find_magnet(p.info_hash())
+            .and_then(|handle| temporary.iter().position(|t| t.handle == handle))
+        {
+            self.remove_temporary(temporary.swap_remove(i))?;
+        }
         self.session.add_torrent(&p)
     }
 
-    /// Resolves a magnet link to the bytes of its `.torrent` file by joining the swarm in upload-only,
-    /// paused-for-data mode, then removes the temporary torrent again. If the torrent is already present
-    /// in the session, its metadata is returned directly (or awaited without removing the existing
-    /// torrent). Fails with [`Error::Libtorrent`] on timeout.
-    /// Peers can be supplied with `peers` (host, port), useful on a private network or in tests.
+    // The native lookup prefers v2. A hybrid magnet can also name a v1-only torrent.
+    fn find_magnet(&self, hash: InfoHash) -> Option<TorrentHandle> {
+        self.find(hash).or_else(|| match (hash.v1(), hash.v2()) {
+            (Some(v1), Some(_)) => self.find(InfoHash::from_v1(*v1)),
+            _ => None,
+        })
+    }
+
+    fn remove_temporary(&self, torrent: TemporaryTorrent) -> Result<()> {
+        let result = self
+            .session
+            .remove_torrent(&torrent.handle, RemoveFlags::NONE);
+        let _ = std::fs::remove_dir_all(torrent.dir);
+        result
+    }
+
+    fn acquire_magnet(&self, mut params: AddTorrentParams) -> Result<TorrentHandle> {
+        let mut temporary = plock(&self.temporary);
+        let hash = params.info_hash();
+        if let Some(handle) = self.find_magnet(hash) {
+            if let Some(t) = temporary.iter_mut().find(|t| t.handle == handle) {
+                t.users += 1;
+            }
+            return Ok(handle);
+        }
+
+        static MAGNET_TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+        let seq = MAGNET_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let dir =
+            std::env::temp_dir().join(format!("rlibtorrent-magnet-{}-{seq}", std::process::id()));
+        params.set_save_path(&dir.to_string_lossy())?;
+        params.set_flags(TorrentFlags::UPLOAD_MODE | TorrentFlags::DUPLICATE_IS_ERROR);
+        std::fs::create_dir_all(&dir)?;
+        match self.session.add_torrent(&params) {
+            Ok(handle) => {
+                temporary.push(TemporaryTorrent {
+                    handle: handle.clone(),
+                    dir,
+                    users: 1,
+                });
+                Ok(handle)
+            }
+            Err(e) => {
+                let _ = std::fs::remove_dir_all(dir);
+                // A direct session add can race the lookup.
+                self.find_magnet(hash).ok_or(e)
+            }
+        }
+    }
+
+    /// Resolves a magnet link to the bytes of its `.torrent` file. Supply known peers as (host, port).
+    ///
+    /// Concurrent fetches share an upload-only torrent until the last fetch ends. Existing downloads
+    /// stay in the session. Use [`Self::download`] to replace a temporary torrent during a fetch.
+    /// Adds through [`Self::session`] bypass this coordination and may reuse the temporary torrent.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Libtorrent`] on timeout or [`Error::InvalidHandle`] if the torrent disappears.
     pub fn fetch_magnet(
         &self,
         uri: &str,
         timeout: Duration,
         peers: &[(String, u16)],
     ) -> Result<Vec<u8>> {
-        let mut params = AddTorrentParams::from_magnet(uri)?;
+        let params = AddTorrentParams::from_magnet(uri)?;
         let hash = params.info_hash();
-        if let Some(existing) = self.session.find_torrent(hash) {
-            if let Some(info) = existing.torrent_info()? {
-                return Ok(info.to_torrent_bytes());
-            }
-        }
+        let handle = self.acquire_magnet(params)?;
         let (tx, rx) = mpsc::channel();
         let waiter: Arc<dyn AlertListener> = Arc::new(MetadataWaiter {
             hash,
             tx: Mutex::new(tx),
         });
         self.add_listener(Arc::clone(&waiter));
-
-        let mut tmp_dir: Option<std::path::PathBuf> = None;
-        let (handle, added) = if let Some(existing) = self.session.find_torrent(hash) {
-            (Ok(existing), false)
-        } else {
-            static MAGNET_TMP_SEQ: AtomicU64 = AtomicU64::new(0);
-            let seq = MAGNET_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
-            let tmp = std::env::temp_dir()
-                .join(format!("rlibtorrent-magnet-{}-{seq}", std::process::id()));
-            let prep = std::fs::create_dir_all(&tmp)
-                .map_err(Error::from)
-                .and_then(|()| params.set_save_path(&tmp.to_string_lossy()));
-            match prep {
-                Err(e) => {
-                    let _ = std::fs::remove_dir_all(&tmp);
-                    self.remove_listener(&waiter);
-                    return Err(e);
-                }
-                Ok(_) => {
-                    tmp_dir = Some(tmp);
-                    params.set_flags(TorrentFlags::UPLOAD_MODE | TorrentFlags::DUPLICATE_IS_ERROR);
-                    match self.session.add_torrent(&params) {
-                        Ok(h) => (Ok(h), true),
-                        Err(e) => {
-                            // Handle TOCTOU race if another thread added the same info-hash concurrently.
-                            if let Some(existing) = self.session.find_torrent(hash) {
-                                (Ok(existing), false)
-                            } else {
-                                (Err(e), false)
-                            }
-                        }
-                    }
-                }
-            }
-        };
-
-        let result = handle.and_then(|h| {
-            let out = (|| -> Result<Vec<u8>> {
-                for (host, port) in peers {
-                    h.connect_peer(host, *port, 0, 0)?;
-                }
-                let deadline = Instant::now() + timeout;
-                loop {
-                    let left = deadline.saturating_duration_since(Instant::now());
-                    if left.is_zero() {
-                        return Err(Error::Libtorrent(
-                            "timed out waiting for the magnet metadata".into(),
-                        ));
-                    }
-                    match rx.recv_timeout(left.min(Duration::from_millis(250))) {
-                        Ok(()) => {
-                            return h.torrent_info()?.map(|i| i.to_torrent_bytes()).ok_or_else(
-                                || Error::Libtorrent("metadata alert without metadata".into()),
-                            );
-                        }
-                        Err(mpsc::RecvTimeoutError::Timeout) => {
-                            if let Ok(Some(info)) = h.torrent_info() {
-                                return Ok(info.to_torrent_bytes());
-                            }
-                        }
-                        Err(mpsc::RecvTimeoutError::Disconnected) => {
-                            return Err(Error::Libtorrent("alert loop stopped".into()));
-                        }
-                    }
-                }
-            })();
-            if added {
-                let _ = self.session.remove_torrent(&h, RemoveFlags::NONE);
-            }
-            out
-        });
+        let result = self.wait_for_metadata(hash, timeout, peers, rx);
         self.remove_listener(&waiter);
-        if let Some(tmp) = tmp_dir {
-            let _ = std::fs::remove_dir_all(tmp);
+
+        let mut temporary = plock(&self.temporary);
+        if let Some(i) = temporary.iter().position(|t| t.handle == handle) {
+            temporary[i].users -= 1;
+            if temporary[i].users == 0 {
+                let _ = self.remove_temporary(temporary.swap_remove(i));
+            }
         }
         result
+    }
+
+    fn wait_for_metadata(
+        &self,
+        hash: InfoHash,
+        timeout: Duration,
+        peers: &[(String, u16)],
+        rx: mpsc::Receiver<()>,
+    ) -> Result<Vec<u8>> {
+        let deadline = Instant::now() + timeout;
+        let mut connected = None;
+        loop {
+            let info = {
+                // A download can replace the handle between polls.
+                let _guard = plock(&self.temporary);
+                let handle = self.find_magnet(hash).ok_or(Error::InvalidHandle)?;
+                let info = handle.torrent_info()?;
+                if info.is_none() && connected.as_ref() != Some(&handle) {
+                    for (host, port) in peers {
+                        handle.connect_peer(host, *port, 0, 0)?;
+                    }
+                    connected = Some(handle);
+                }
+                info
+            };
+            if let Some(info) = info {
+                return Ok(info.to_torrent_bytes());
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(Error::Libtorrent(
+                    "timed out waiting for the magnet metadata".into(),
+                ));
+            }
+            if let Err(mpsc::RecvTimeoutError::Disconnected) =
+                rx.recv_timeout(left.min(Duration::from_millis(250)))
+            {
+                return Err(Error::Libtorrent("alert loop stopped".into()));
+            }
+        }
     }
 
     /// Stores an immutable item in the DHT and waits until the put finished (jlibtorrent `dhtPutItem(Entry)`
