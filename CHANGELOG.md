@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.1 (unreleased)
 
 * Paused torrents now refuse WebRTC peers. This security fix (ANT-2026-IWOSN175) applies only to the `webtorrent` feature.
 * Downloads started while fetching magnet metadata now keep their chosen folder and continue after the fetch ends.
