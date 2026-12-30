@@ -6,6 +6,8 @@
   `frostwire-rlibtorrent-sys` builds: `rlt.hpp` gives the objects behind the handles and starts sessions from
   `session_params`, and the build metadata `DEP_RLT_INCLUDE` and `DEP_RLT_DEFINES` say how to compile. See
   `native-example/` and "C++ of your own" in `docs/BUILD.md`.
+* The safe types work with that C++: `as_ptr` of `Session`, `TorrentHandle`, `SettingsPack` and `AddTorrentParams`
+  (also `as_mut_ptr`), and the unsafe `Session::from_raw`.
 
 ## 0.3.1 (2026-12-30), magnet downloads keep going, and paused means paused
 

@@ -290,6 +290,7 @@ name = "rlibtorrent-native-example"
 version = "0.3.1"
 dependencies = [
  "cc",
+ "frostwire-rlibtorrent",
  "frostwire-rlibtorrent-sys",
 ]
 

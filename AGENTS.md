@@ -20,7 +20,9 @@ CloudLLM-ai Rust engineering bar.
 
 - **Safe public API**: isolate all `unsafe` FFI calls strictly to the
   `rlibtorrent-sys` boundary with explicit `// SAFETY:` comments; never expose
-  raw pointers or unsound invariants in `frostwire-rlibtorrent`.
+  unsound invariants in `frostwire-rlibtorrent`. Its only raw pointers are the
+  native handles for C++ of other crates (`as_ptr`, `as_mut_ptr` and the unsafe
+  `Session::from_raw`).
 - **100% public documentation**: `make doc` (`RUSTDOCFLAGS="-D warnings"`) and
   `make doc-coverage` must stay at 100%.
 - **Tests in `tests/`**: integration tests live in `rlibtorrent/tests/`,

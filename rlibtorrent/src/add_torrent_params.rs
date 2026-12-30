@@ -40,7 +40,13 @@ impl AddTorrentParams {
         check_ptr(raw).map(|raw| AddTorrentParams { raw })
     }
 
-    pub(crate) fn as_ptr(&self) -> *const sys::rlt_atp {
+    /// The native params, for C++ of another crate (`rlt::native`). They are valid while `self` lives.
+    pub fn as_ptr(&self) -> *const sys::rlt_atp {
+        self.raw
+    }
+
+    /// Like [`Self::as_ptr`], for C++ that changes them, for example to add a plugin for the torrent.
+    pub fn as_mut_ptr(&mut self) -> *mut sys::rlt_atp {
         self.raw
     }
 

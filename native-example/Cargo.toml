@@ -13,5 +13,8 @@ publish = false
 # A direct dependency: Cargo gives the metadata of a `links` crate only to the crates that name it.
 rlibtorrent-sys = { package = "frostwire-rlibtorrent-sys", path = "../rlibtorrent-sys", version = "0.3.1" }
 
+[dev-dependencies]
+rlibtorrent = { package = "frostwire-rlibtorrent", path = "../rlibtorrent", version = "0.3.1" }
+
 [build-dependencies]
 cc = "1"

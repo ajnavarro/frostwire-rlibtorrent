@@ -141,7 +141,8 @@ impl SettingsPack {
         }
     }
 
-    pub(crate) fn as_ptr(&self) -> *const sys::rlt_settings {
+    /// The native pack, for C++ of another crate (`rlt::native`). It is valid while `self` lives.
+    pub fn as_ptr(&self) -> *const sys::rlt_settings {
         self.raw
     }
 

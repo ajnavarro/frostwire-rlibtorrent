@@ -81,6 +81,9 @@ own C++ against the same libtorrent, without a copy of it:
    session from an `lt::session_params`, where the disk backend and the session plugins go. To restore a session,
    start from `lt::read_session_params`.
 
+In Rust, `as_ptr` of `Session`, `TorrentHandle`, `SettingsPack` and `AddTorrentParams` gives the handle to pass to that
+C++, and the unsafe `Session::from_raw` takes over the session it starts. Everything else is the usual safe API.
+
 `native-example/` does all of it and is tested by `make test`. With `RLT_PREBUILT_DIR` the lists come from the
 prebuilt tree, which must be a Release build. libtorrent's C++ API is not stable: expect to adapt this code when the
 pinned revision moves.

@@ -171,6 +171,22 @@ impl Session {
             .map(|raw| Session { raw })
     }
 
+    /// Takes over a session that C++ of another crate started with `rlt::new_session`, for example one with a disk
+    /// backend or a plugin of its own. Null gives the last error of the shim.
+    ///
+    /// "C++ of your own" in docs/BUILD.md says how to write that code.
+    ///
+    /// # Safety
+    /// `raw` must be null or a live session that nothing else frees.
+    pub unsafe fn from_raw(raw: *mut sys::rlt_session) -> Result<Self> {
+        check_ptr(raw).map(|raw| Session { raw })
+    }
+
+    /// The native session, for C++ of another crate (`rlt::native`). It is valid while `self` lives.
+    pub fn as_ptr(&self) -> *mut sys::rlt_session {
+        self.raw
+    }
+
     /// Applies every value in the pack to the running session.
     ///
     /// Start with [`SettingsPack::empty`] for a partial change. Applying a pack from

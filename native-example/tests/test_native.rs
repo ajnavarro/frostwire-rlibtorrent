@@ -1,5 +1,6 @@
 //! C++ outside this library reaches the session, the torrents and what is needed to create them.
 
+use rlibtorrent::{settings::bools, settings::strings, AddTorrentParams, Session, SettingsPack};
 use rlibtorrent_native_example::{
     example_announce_locally, example_extend, example_session_new, Counts,
 };
@@ -86,4 +87,43 @@ fn a_state_that_cannot_be_read_gives_no_session() {
         sys::rlt_settings_free(settings);
     }
     assert_eq!(seen(&counts.disks), 0);
+}
+
+#[test]
+fn the_safe_api_works_on_a_session_of_that_code() {
+    let counts = Counts::default();
+    let mut settings = SettingsPack::new();
+    settings
+        .set_str(strings::LISTEN_INTERFACES, "127.0.0.1:0")
+        .unwrap();
+    for name in [
+        bools::ENABLE_DHT,
+        bools::ENABLE_LSD,
+        bools::ENABLE_UPNP,
+        bools::ENABLE_NATPMP,
+    ] {
+        settings.set_bool(name, false).unwrap();
+    }
+    // SAFETY: the settings are live for the call, `counts` outlives the session, and only `Session` frees it.
+    let session = unsafe {
+        let raw = example_session_new(settings.as_ptr(), std::ptr::null(), 0, &counts);
+        Session::from_raw(raw).unwrap()
+    };
+    // SAFETY: null is allowed.
+    assert!(unsafe { Session::from_raw(std::ptr::null_mut()) }.is_err());
+    assert!(!session.as_ptr().is_null());
+
+    let hash = "0707070707070707070707070707070707070707";
+    let mut params = AddTorrentParams::from_magnet(&format!("magnet:?xt=urn:btih:{hash}")).unwrap();
+    params
+        .set_save_path(std::env::temp_dir().to_str().unwrap())
+        .unwrap();
+    // SAFETY: the params are live for the call, and `counts` outlives the session.
+    unsafe { example_extend(params.as_mut_ptr(), &counts) };
+    let torrent = session.add_torrent(&params).unwrap();
+    assert_eq!(seen(&counts.disks), 1);
+    assert_eq!(seen(&counts.torrents), 1);
+    assert_eq!(seen(&counts.added), 1);
+    // SAFETY: the handle is live for the call.
+    assert_eq!(unsafe { example_announce_locally(torrent.as_ptr()) }, 0);
 }

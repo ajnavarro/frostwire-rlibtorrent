@@ -61,7 +61,8 @@ impl TorrentHandle {
         (!raw.is_null()).then_some(TorrentHandle { raw })
     }
 
-    pub(crate) fn as_ptr(&self) -> *const sys::rlt_torrent {
+    /// The native handle, for C++ of another crate (`rlt::native`). It is valid while `self` lives.
+    pub fn as_ptr(&self) -> *const sys::rlt_torrent {
         self.raw
     }
 
